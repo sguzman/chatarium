@@ -1,25 +1,78 @@
 //! Chatarium's shared visual language: quiet graphite surfaces, warm orange
 //! focus, restrained state colors, and consistent spacing.
-use egui::{Color32, Context, Stroke};
+use eframe::egui::{self, Color32, Context, Stroke};
 
-pub(crate) fn canvas() -> Color32 { Color32::from_rgb(15, 17, 20) }
-pub(crate) fn sidebar() -> Color32 { Color32::from_rgb(23, 25, 30) }
-pub(crate) fn surface() -> Color32 { Color32::from_rgb(27, 29, 34) }
-pub(crate) fn raised() -> Color32 { Color32::from_rgb(34, 37, 43) }
-pub(crate) fn hover() -> Color32 { Color32::from_rgb(43, 46, 53) }
-pub(crate) fn border() -> Color32 { Color32::from_rgb(52, 56, 64) }
-pub(crate) fn text() -> Color32 { Color32::from_rgb(235, 237, 241) }
-pub(crate) fn muted() -> Color32 { Color32::from_rgb(151, 158, 168) }
-pub(crate) fn accent() -> Color32 { Color32::from_rgb(210, 126, 67) }
-pub(crate) fn accent_bright() -> Color32 { Color32::from_rgb(239, 163, 103) }
-pub(crate) fn accent_dim() -> Color32 { Color32::from_rgb(57, 39, 29) }
-pub(crate) fn success() -> Color32 { Color32::from_rgb(126, 195, 153) }
-pub(crate) fn success_surface() -> Color32 { Color32::from_rgb(29, 48, 39) }
-pub(crate) fn warning() -> Color32 { Color32::from_rgb(222, 177, 105) }
-pub(crate) fn warning_surface() -> Color32 { Color32::from_rgb(54, 43, 29) }
-pub(crate) fn danger() -> Color32 { Color32::from_rgb(225, 128, 128) }
-pub(crate) fn danger_surface() -> Color32 { Color32::from_rgb(55, 35, 38) }
-pub(crate) fn info_surface() -> Color32 { Color32::from_rgb(34, 42, 53) }
+pub(crate) fn canvas() -> Color32 {
+    Color32::from_rgb(15, 17, 20)
+}
+
+pub(crate) fn sidebar() -> Color32 {
+    Color32::from_rgb(23, 25, 30)
+}
+
+pub(crate) fn surface() -> Color32 {
+    Color32::from_rgb(27, 29, 34)
+}
+
+pub(crate) fn raised() -> Color32 {
+    Color32::from_rgb(34, 37, 43)
+}
+
+pub(crate) fn hover() -> Color32 {
+    Color32::from_rgb(43, 46, 53)
+}
+
+pub(crate) fn border() -> Color32 {
+    Color32::from_rgb(52, 56, 64)
+}
+
+pub(crate) fn text() -> Color32 {
+    Color32::from_rgb(235, 237, 241)
+}
+
+pub(crate) fn muted() -> Color32 {
+    Color32::from_rgb(151, 158, 168)
+}
+
+pub(crate) fn accent() -> Color32 {
+    Color32::from_rgb(210, 126, 67)
+}
+
+pub(crate) fn accent_bright() -> Color32 {
+    Color32::from_rgb(239, 163, 103)
+}
+
+pub(crate) fn accent_dim() -> Color32 {
+    Color32::from_rgb(57, 39, 29)
+}
+
+pub(crate) fn success() -> Color32 {
+    Color32::from_rgb(126, 195, 153)
+}
+
+pub(crate) fn success_surface() -> Color32 {
+    Color32::from_rgb(29, 48, 39)
+}
+
+pub(crate) fn warning() -> Color32 {
+    Color32::from_rgb(222, 177, 105)
+}
+
+pub(crate) fn warning_surface() -> Color32 {
+    Color32::from_rgb(54, 43, 29)
+}
+
+pub(crate) fn danger() -> Color32 {
+    Color32::from_rgb(225, 128, 128)
+}
+
+pub(crate) fn danger_surface() -> Color32 {
+    Color32::from_rgb(55, 35, 38)
+}
+
+pub(crate) fn info_surface() -> Color32 {
+    Color32::from_rgb(34, 42, 53)
+}
 
 pub(crate) fn install(ctx: &Context) {
     let mut visuals = egui::Visuals::dark();
@@ -81,6 +134,9 @@ mod tests {
         assert_ne!(accent_dim(), canvas());
         let context = Context::default();
         install(&context);
-        assert_eq!(context.style().spacing.item_spacing, egui::vec2(10.0, 9.0));
+        assert_eq!(
+            context.style().spacing.item_spacing,
+            egui::vec2(10.0, 9.0)
+        );
     }
 }
