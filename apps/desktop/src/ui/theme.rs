@@ -81,37 +81,37 @@ pub(crate) fn install(ctx: &Context) {
     visuals.extreme_bg_color = canvas();
     visuals.faint_bg_color = sidebar();
     visuals.code_bg_color = canvas();
-    visuals.text_edit_bg_color = raised();
+    visuals.text_edit_bg_color = Some(raised());
     visuals.hyperlink_color = accent_bright();
     visuals.warn_fg_color = warning();
     visuals.error_fg_color = danger();
     visuals.selection.bg_fill = accent_dim();
-    visuals.selection.stroke = Stroke::new(1.0, accent_bright());
-    visuals.window_stroke = Stroke::new(1.0, border());
+    visuals.selection.stroke = Stroke::new(1.0_f32, accent_bright());
+    visuals.window_stroke = Stroke::new(1.0_f32, border());
 
     visuals.widgets.noninteractive.bg_fill = surface();
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, border());
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, muted());
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, border());
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, muted());
     visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(7);
 
     visuals.widgets.inactive.bg_fill = raised();
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, border());
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, text());
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, border());
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, text());
     visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(7);
 
     visuals.widgets.hovered.bg_fill = hover();
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, accent());
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, text());
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, accent());
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, text());
     visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(7);
 
     visuals.widgets.active.bg_fill = accent_dim();
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0, accent_bright());
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, text());
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, accent_bright());
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, text());
     visuals.widgets.active.corner_radius = egui::CornerRadius::same(7);
 
     visuals.widgets.open.bg_fill = surface();
-    visuals.widgets.open.bg_stroke = Stroke::new(1.0, border());
-    visuals.widgets.open.fg_stroke = Stroke::new(1.0, text());
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, border());
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, text());
     visuals.widgets.open.corner_radius = egui::CornerRadius::same(7);
     ctx.set_visuals(visuals);
 
@@ -134,9 +134,6 @@ mod tests {
         assert_ne!(accent_dim(), canvas());
         let context = Context::default();
         install(&context);
-        assert_eq!(
-            context.style().spacing.item_spacing,
-            egui::vec2(10.0, 9.0)
-        );
+        assert_eq!(context.style().spacing.item_spacing, egui::vec2(10.0, 9.0));
     }
 }
