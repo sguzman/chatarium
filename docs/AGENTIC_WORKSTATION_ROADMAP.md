@@ -53,4 +53,4 @@ Record exact commits, test runs, scoped completion evidence and remaining blocke
 
 ## 2026-11-28 scope extension
 
-Native campaign execution and desktop redesign are approved as the next local-first product direction. See [native campaigns](NATIVE_CAMPAIGNS.md) for the bounded acceptance gates and live-account suspension. Previous prerequisite work remains tracked; no remote browser transport reactivation.
+Desktop redesign, session monitoring, local context succession and manual project execution are approved as the next local-first product direction. Marker-driven continuation was explicitly withdrawn; no new automatic follow-up inference is authorized. See [native campaigns](NATIVE_CAMPAIGNS.md) for the bounded acceptance gates and live-account suspension. Previous prerequisite work remains tracked; no remote browser transport reactivation.
