@@ -8,11 +8,11 @@ from pathlib import Path
 import sys
 from PIL import Image
 
-# Must match the native sidebar frame fill in apps/desktop/src/main.rs.
-# The contrasting stroke is on the boundary, not sampled in the interior.
-SIDEBAR = (20, 25, 34)
+# Must match apps/desktop/src/ui/theme.rs. The contrasting stroke is on
+# the boundary, not sampled in the interior.
+SIDEBAR = (23, 25, 30)
 # Native center panel fill; boundary stroke is deliberately excluded.
-CONTENT = (23, 27, 35)
+CONTENT = (15, 17, 20)
 
 
 def sidebar_edge(image):
@@ -34,9 +34,23 @@ def sidebar_edge(image):
     raise AssertionError("cannot locate Chatarium sidebar boundary; layout changed")
 
 
+def self_test():
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (1440, 960), CONTENT)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, 289, 959), fill=SIDEBAR)
+    draw.line((290, 0, 290, 959), fill=(52, 56, 64), width=1)
+    assert sidebar_edge(image) == 290
+    print("CHATARIUM_QA_PANEL_GEOMETRY_SELF_TEST PASS")
+
+
 def main(argv):
+    if argv == ["--self-test"]:
+        self_test()
+        return
     if len(argv) != 1:
-        raise SystemExit("usage: panel_geometry.py SCREENSHOT.png")
+        raise SystemExit("usage: panel_geometry.py SCREENSHOT.png | --self-test")
     with Image.open(Path(argv[0])) as screenshot:
         x = sidebar_edge(screenshot.convert("RGB"))
     print(x)
