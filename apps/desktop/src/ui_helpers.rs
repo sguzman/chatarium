@@ -163,7 +163,7 @@ pub(crate) fn draw_delivery_timeline_details(
             attempt.label().to_owned()
         };
         egui::Frame::default()
-            .fill(egui::Color32::from_rgb(29, 31, 36))
+            .fill(crate::ui::theme::raised())
             .corner_radius(egui::CornerRadius::same(7))
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {

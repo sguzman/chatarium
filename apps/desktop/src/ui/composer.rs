@@ -17,16 +17,16 @@ impl ChatariumApp {
             .resizable(false)
             .frame(
                 egui::Frame::default()
-                    .fill(egui::Color32::from_rgb(23, 24, 29))
-                    .inner_margin(egui::Margin::symmetric(22, 14)),
+                    .fill(theme::surface())
+                    .inner_margin(egui::Margin::symmetric(24, 12)),
             )
             .show(ctx, |ui| {
                 if historical_mode {
                     egui::Frame::default()
-                        .fill(egui::Color32::from_rgb(31, 33, 39))
+                        .fill(theme::raised())
                         .stroke(egui::Stroke::new(
                             1.0_f32,
-                            egui::Color32::from_rgb(54, 57, 66),
+                            theme::border(),
                         ))
                         .corner_radius(egui::CornerRadius::same(12))
                         .inner_margin(egui::Margin::same(14))
@@ -40,7 +40,7 @@ impl ChatariumApp {
                                     "Historical snapshot is read-only"
                                 })
                                 .strong()
-                                .color(egui::Color32::from_rgb(221, 223, 229)),
+                                .color(theme::text()),
                             );
                             ui.label(
                                 egui::RichText::new(if remote_catalog_selected && !selected_live_mirror {
@@ -51,7 +51,7 @@ impl ChatariumApp {
                                     "Sync can upgrade this imported lineage to a validated live mirror without creating a parallel conversation. Same-thread write-back remains a separate interoperability problem."
                                 })
                                 .size(11.0)
-                                .color(egui::Color32::from_rgb(139, 143, 153)),
+                                .color(theme::muted()),
                             );
                             ui.add_space(8.0);
                             if ACCOUNT_MIRRORING_ENABLED {
@@ -94,7 +94,7 @@ impl ChatariumApp {
                                 ui.label(
                                     egui::RichText::new(self.account_bridge_status.as_str())
                                         .size(10.0)
-                                        .color(egui::Color32::from_rgb(166, 139, 112)),
+                                        .color(theme::warning()),
                                 );
                             }
                             } else {
@@ -105,9 +105,9 @@ impl ChatariumApp {
                 }
 
                 let composer_fill = if self.persist_tx.is_some() {
-                    egui::Color32::from_rgb(31, 33, 39)
+                    theme::raised()
                 } else {
-                    egui::Color32::from_rgb(45, 29, 31)
+                    theme::danger_surface()
                 };
 
                 ui.add_space(8.0);
@@ -139,7 +139,7 @@ impl ChatariumApp {
                     .fill(composer_fill)
                     .stroke(egui::Stroke::new(
                         1.0_f32,
-                        egui::Color32::from_rgb(54, 57, 66),
+                        theme::border(),
                     ))
                     .corner_radius(egui::CornerRadius::same(12))
                     .inner_margin(egui::Margin::same(12))
@@ -216,7 +216,7 @@ impl ChatariumApp {
                             _ => "Draft is not durable",
                         })
                         .size(11.0)
-                        .color(egui::Color32::from_rgb(132, 136, 145)),
+                        .color(theme::muted()),
                     );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

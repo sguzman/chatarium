@@ -14,11 +14,12 @@ impl ChatariumApp {
     ) {
         egui::TopBottomPanel::top("conversation_header")
             .resizable(false)
-            .exact_height(142.0)
+            .exact_height(132.0)
             .frame(
                 egui::Frame::default()
-                    .fill(egui::Color32::from_rgb(23, 24, 29))
-                    .inner_margin(egui::Margin::symmetric(22, 10)),
+                    .fill(theme::surface())
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
+                    .inner_margin(egui::Margin::symmetric(22, 9)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -43,7 +44,7 @@ impl ChatariumApp {
                                     egui::RichText::new(header_conversation_title.as_str())
                                         .size(19.0)
                                         .strong()
-                                        .color(egui::Color32::from_rgb(238, 239, 244)),
+                                        .color(theme::text()),
                                 )
                                 .truncate(),
                             );
@@ -62,7 +63,7 @@ impl ChatariumApp {
                                 "Durable on this machine · connect ChatGPT to enable remote turns"
                             })
                                 .size(11.0)
-                                .color(egui::Color32::from_rgb(139, 143, 153)),
+                                .color(theme::muted()),
                             )
                             .truncate(),
                         );
@@ -75,15 +76,15 @@ impl ChatariumApp {
                             let connected = self.remote_connected();
                             egui::Frame::default()
                                 .fill(if selected_live_mirror {
-                                    egui::Color32::from_rgb(24, 52, 37)
+                                    theme::success_surface()
                                 } else if historical_mode {
-                                    egui::Color32::from_rgb(39, 42, 49)
+                                    theme::raised()
                                 } else if connected && self.network_health.is_offline() {
-                                    egui::Color32::from_rgb(62, 31, 34)
+                                    theme::danger_surface()
                                 } else if connected {
-                                    egui::Color32::from_rgb(24, 52, 37)
+                                    theme::success_surface()
                                 } else {
-                                    egui::Color32::from_rgb(48, 42, 26)
+                                    theme::warning_surface()
                                 })
                                 .corner_radius(egui::CornerRadius::same(12))
                                 .inner_margin(egui::Margin::symmetric(12, 8))
@@ -112,17 +113,17 @@ impl ChatariumApp {
                                             .strong()
                                             .color(
                                             if remote_catalog_selected && !selected_live_mirror {
-                                                egui::Color32::from_rgb(225, 194, 108)
+                                                theme::warning()
                                             } else if selected_live_mirror {
-                                                egui::Color32::from_rgb(126, 210, 156)
+                                                theme::success()
                                             } else if historical_mode {
-                                                egui::Color32::from_rgb(179, 184, 196)
+                                                theme::muted()
                                             } else if connected && self.network_health.is_offline() {
-                                                egui::Color32::from_rgb(238, 119, 119)
+                                                theme::danger()
                                             } else if connected {
-                                                egui::Color32::from_rgb(126, 210, 156)
+                                                theme::success()
                                             } else {
-                                                egui::Color32::from_rgb(225, 194, 108)
+                                                theme::warning()
                                             },
                                         ),
                                     );
@@ -165,9 +166,9 @@ impl ChatariumApp {
                     let last = self.delivery.for_conversation(&conversation_id).last();
                     let color = last.map(|attempt| delivery_status_color(attempt, self.slow_warning_seconds)).unwrap_or_else(|| {
                         if self.remote_connected() {
-                            egui::Color32::from_rgb(126, 210, 156)
+                            theme::success()
                         } else {
-                            egui::Color32::from_rgb(225, 194, 108)
+                            theme::warning()
                         }
                     });
                     let label = last.map(|a| {

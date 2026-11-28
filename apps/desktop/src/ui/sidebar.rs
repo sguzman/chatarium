@@ -158,11 +158,8 @@ impl ChatariumApp {
             .resizable(true)
             .frame(
                 egui::Frame::default()
-                    .fill(egui::Color32::from_rgb(20, 25, 34))
-                    .stroke(egui::Stroke::new(
-                        1.5,
-                        egui::Color32::from_rgb(73, 91, 118),
-                    ))
+                    .fill(theme::sidebar())
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
                     .inner_margin(egui::Margin::same(14)),
             )
             .show(ctx, |ui| {
@@ -172,12 +169,35 @@ impl ChatariumApp {
                 // Recompute each frame: the splitter must still resize both ways.
                 let sidebar_width = ui.available_width();
                 // Pin global navigation above the chat sidebar scroll region.
-                ui.label(
-                    egui::RichText::new("Chatarium")
-                        .size(24.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(238, 239, 244)),
-                );
+                ui.horizontal(|ui| {
+                    egui::Frame::default()
+                        .fill(theme::accent_dim())
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .inner_margin(egui::Margin::same(7))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new("C")
+                                    .size(18.0)
+                                    .strong()
+                                    .color(theme::accent_bright()),
+                            );
+                        });
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("CHATARIUM")
+                                .size(17.0)
+                                .strong()
+                                .color(theme::text()),
+                        );
+                        ui.label(
+                            egui::RichText::new("LOCAL WORKSPACE")
+                                .size(9.0)
+                                .strong()
+                                .color(theme::muted()),
+                        );
+                    });
+                });
+                ui.add_space(8.0);
                 let coordination_pending = self
                     .coordination_workspace
                     .containers
@@ -678,16 +698,16 @@ impl ChatariumApp {
                                 !historical_mode && entry.id == self.local_conversation_id;
                             egui::Frame::default()
                                 .fill(if selected || keyboard_selected {
-                                    egui::Color32::from_rgb(30, 48, 75)
+                                    theme::accent_dim()
                                 } else {
-                                    egui::Color32::from_rgb(27, 32, 42)
+                                    theme::raised()
                                 })
                                 .stroke(egui::Stroke::new(
                                     if selected || keyboard_selected { 1.7 } else { 1.0 },
                                     if selected || keyboard_selected {
                                         accent
                                     } else {
-                                        egui::Color32::from_rgb(57, 72, 94)
+                                        theme::border()
                                     },
                                 ))
                                 .corner_radius(egui::CornerRadius::same(8))
@@ -702,7 +722,7 @@ impl ChatariumApp {
                                         .selectable_label(
                                             selected || keyboard_selected,
                                             egui::RichText::new(title_preview.as_str())
-                                                .color(egui::Color32::from_rgb(244, 245, 249))
+                                                .color(theme::text())
                                                 .strong(),
                                         )
                                         .on_hover_text(title)

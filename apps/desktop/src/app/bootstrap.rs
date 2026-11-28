@@ -3,21 +3,7 @@ use super::super::*;
 
 pub(crate) fn configure_ui(ctx: &egui::Context) {
     system_fonts::install(ctx);
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = egui::Color32::from_rgb(23, 24, 29);
-    visuals.window_fill = egui::Color32::from_rgb(23, 24, 29);
-    visuals.extreme_bg_color = egui::Color32::from_rgb(16, 17, 20);
-    visuals.faint_bg_color = egui::Color32::from_rgb(30, 32, 37);
-    visuals.selection.bg_fill = egui::Color32::from_rgb(66, 87, 145);
-    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(42, 45, 53);
-    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(51, 55, 64);
-    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(61, 66, 77);
-    ctx.set_visuals(visuals);
-
-    ctx.style_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        style.spacing.button_padding = egui::vec2(12.0, 7.0);
-    });
+    crate::ui::theme::install(ctx);
 }
 
 pub(crate) fn run_production_mirror_acceptance() {

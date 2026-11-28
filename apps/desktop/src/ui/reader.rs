@@ -232,12 +232,9 @@ impl ChatariumApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::default()
-                    .fill(egui::Color32::from_rgb(23, 27, 35))
-                    .stroke(egui::Stroke::new(
-                        1.5,
-                        egui::Color32::from_rgb(75, 91, 118),
-                    ))
-                    .inner_margin(egui::Margin::symmetric(24, 18)),
+                    .fill(theme::canvas())
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
+                    .inner_margin(egui::Margin::symmetric(28, 20)),
             )
             .show(ctx, |ui| {
                 reader_scroll_state_id = ui.make_persistent_id(egui::Id::new(transcript_scroll_id));
@@ -268,10 +265,10 @@ impl ChatariumApp {
                         .strip_prefix("Malformed agent MCP proposal rejected: ")
                     {
                         egui::Frame::default()
-                            .fill(egui::Color32::from_rgb(56, 35, 39))
+                            .fill(theme::danger_surface())
                             .stroke(egui::Stroke::new(
                                 1.0,
-                                egui::Color32::from_rgb(181, 103, 107),
+                                theme::danger(),
                             ))
                             .corner_radius(egui::CornerRadius::same(9))
                             .inner_margin(egui::Margin::symmetric(14, 10))
@@ -300,20 +297,20 @@ impl ChatariumApp {
                     let tint = match call.stage {
                         mcp_call_review::CallReviewStage::AwaitingDecision
                         | mcp_call_review::CallReviewStage::ApprovedForSeparateReview => {
-                            egui::Color32::from_rgb(54, 45, 30)
+                            theme::warning_surface()
                         }
                         mcp_call_review::CallReviewStage::DispatchedAwaitingOutcome
                         | mcp_call_review::CallReviewStage::Unbound => {
-                            egui::Color32::from_rgb(38, 44, 59)
+                            theme::info_surface()
                         }
                         mcp_call_review::CallReviewStage::Denied => {
-                            egui::Color32::from_rgb(55, 37, 41)
+                            theme::danger_surface()
                         }
                         mcp_call_review::CallReviewStage::OutcomeRecorded => {
                             if call.successful == Some(true) {
-                                egui::Color32::from_rgb(30, 49, 39)
+                                theme::success_surface()
                             } else {
-                                egui::Color32::from_rgb(55, 37, 41)
+                                theme::danger_surface()
                             }
                         }
                     };
@@ -321,7 +318,7 @@ impl ChatariumApp {
                         .fill(tint)
                         .stroke(egui::Stroke::new(
                             1.0,
-                            egui::Color32::from_rgb(129, 122, 105),
+                            theme::border(),
                         ))
                         .corner_radius(egui::CornerRadius::same(9))
                         .inner_margin(egui::Margin::symmetric(14, 10))

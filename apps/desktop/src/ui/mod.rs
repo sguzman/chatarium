@@ -11,10 +11,11 @@ mod navigation;
 mod panels;
 mod reader;
 mod sidebar;
+pub(crate) mod theme;
 
 impl eframe::App for ChatariumApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        egui::Color32::from_rgb(23, 24, 29).to_normalized_gamma_f32()
+        theme::canvas().to_normalized_gamma_f32()
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
