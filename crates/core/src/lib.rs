@@ -1,6 +1,7 @@
 //! Domain model for Chatarium reliability state.
 
 pub mod authenticated_session;
+pub mod campaign_signal;
 pub mod chat_container;
 pub mod control;
 pub mod control_provenance;

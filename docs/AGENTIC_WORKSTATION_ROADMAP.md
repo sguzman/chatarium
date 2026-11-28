@@ -50,3 +50,7 @@ Record exact commits, test runs, scoped completion evidence and remaining blocke
 - [Inference capability surface](LOCAL_INFERENCE_CAPABILITY_SURFACE.md)
 - [OpenViking live acceptance](OPENVIKING_FIRST_LIVE_QA.md)
 - [Host shell MCP](HOST_SHELL_MCP.md)
+
+## 2026-11-28 scope extension
+
+Native campaign execution and desktop redesign are approved as the next local-first product direction. See [native campaigns](NATIVE_CAMPAIGNS.md) for the bounded acceptance gates and live-account suspension. Previous prerequisite work remains tracked; no remote browser transport reactivation.
