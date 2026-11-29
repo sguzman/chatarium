@@ -378,7 +378,9 @@ mod tests {
             Some("Report verified changes.")
         );
         assert_eq!(loaded.project_instructions("/projects/other"), None);
-        loaded.set_project_instructions("/projects/alpha", "").unwrap();
+        loaded
+            .set_project_instructions("/projects/alpha", "")
+            .unwrap();
         assert_eq!(loaded.project_instructions("/projects/alpha"), None);
         assert!(loaded.set_project_instructions("", "invalid").is_err());
         assert!(
