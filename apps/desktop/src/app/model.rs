@@ -897,11 +897,11 @@ pub(crate) struct ActiveRemoteTurn {
 impl ActiveRemoteTurn {
     /// Consume a completion only once, without discarding a different active
     /// request when an old, duplicate, or unrelated completion arrives.
-    pub(crate) fn take_matching(
-        slot: &mut Option<Self>,
-        request_id: &str,
-    ) -> Option<Self> {
-        if slot.as_ref().is_some_and(|turn| turn.request_id == request_id) {
+    pub(crate) fn take_matching(slot: &mut Option<Self>, request_id: &str) -> Option<Self> {
+        if slot
+            .as_ref()
+            .is_some_and(|turn| turn.request_id == request_id)
+        {
             slot.take()
         } else {
             None
