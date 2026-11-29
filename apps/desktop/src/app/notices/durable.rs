@@ -86,12 +86,7 @@ impl ChatariumApp {
                         transcript.extend(intent.controller_result_context);
                         transcript.extend(intent.controller_coordination_result_context);
                         transcript.sort_by_key(context_composer::TranscriptMessage::order_sequence);
-                        let context_plan = match context_composer::ContextPlan::compose_bounded(
-                            context_composer::ContextPolicy::dispatch(),
-                            intent.instructions.as_deref().unwrap_or_default(),
-                            intent.developer_context.as_str(),
-                            transcript,
-                        ) {
+                        let context_plan = match intent.settings.compose(transcript) {
                             Ok(plan) => plan,
                             Err(error) => {
                                 self.status =
@@ -116,7 +111,7 @@ impl ChatariumApp {
                             remote_turn_payload(
                                 message.turn_id,
                                 &remote_request_id,
-                                Some(&intent.model),
+                                Some(&intent.settings.model),
                                 None,
                                 None,
                             ),
@@ -163,10 +158,10 @@ impl ChatariumApp {
                             conversation_id: message.conversation_id,
                             turn_id: message.turn_id,
                             request_id: remote_request_id.clone(),
-                            model: intent.model.clone(),
+                            model: intent.settings.model,
                             input,
                             instructions: context_plan.instructions.clone(),
-                            request_patch: intent.request_patch,
+                            request_patch: intent.settings.request_patch,
                         });
                         if self.queue_turn_event(
                             message.turn_id,

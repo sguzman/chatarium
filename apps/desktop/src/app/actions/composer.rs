@@ -179,31 +179,32 @@ impl ChatariumApp {
                 self.commit_remote_intents.insert(
                     request_id,
                     PendingInferenceIntent {
-                        model,
-                        instructions: (!self.conversation_instructions.trim().is_empty())
-                            .then(|| self.conversation_instructions.clone()),
-                        developer_context: {
-                            let mut context = self.conversation_developer_context.clone();
-                            if let Some(directory) = self
-                                .local_conversation_catalog
-                                .entry(self.local_conversation_id)
-                                .and_then(|entry| entry.project_directory.as_deref())
+                        settings: FrozenInferenceSettings::capture(
+                            &model,
+                            &self.conversation_instructions,
                             {
-                                context.push_str(&format!(
-                                    "\n\nChatarium project directory for this conversation: {directory}\n                                     For local Git, file, and shell tasks, invoke chatarium.builtin::shell.command directly,                                      e.g. {{\"command\":\"git status --short --branch\"}}.                                      The shell's default cwd is this project folder; an explicit cwd overrides it.                                      tools.list is optional discovery, not a prerequisite to shell execution.                                      Do not claim results before the tool reply is admitted.                                      This directory is a workspace hint, not a request to execute anything."
+                                let mut context = self.conversation_developer_context.clone();
+                                if let Some(directory) = self
+                                    .local_conversation_catalog
+                                    .entry(self.local_conversation_id)
+                                    .and_then(|entry| entry.project_directory.as_deref())
+                                {
+                                    context.push_str(&format!(
+                                        "\n\nChatarium project directory for this conversation: {directory}\n                                     For local Git, file, and shell tasks, invoke chatarium.builtin::shell.command directly,                                      e.g. {{\"command\":\"git status --short --branch\"}}.                                      The shell's default cwd is this project folder; an explicit cwd overrides it.                                      tools.list is optional discovery, not a prerequisite to shell execution.                                      Do not claim results before the tool reply is admitted.                                      This directory is a workspace hint, not a request to execute anything."
+                                    ));
+                                }
+                                context.push_str(&self.coordination_workspace.identity_context(
+                                    &self.local_conversation_id.to_string(),
                                 ));
-                            }
-                            context.push_str(&self.coordination_workspace.identity_context(
-                                &self.local_conversation_id.to_string(),
-                            ));
-                            context
-                        },
+                                context
+                            },
+                            &request_patch,
+                        ),
                         routed_context,
                         tool_result_context,
                         local_memory_context,
                         controller_result_context,
                         controller_coordination_result_context,
-                        request_patch,
                         attachment: self.staged_attachment.clone(),
                         coordination_ids: self.coordination_workspace.context_delivered_ids(
                             &self.local_conversation_id.to_string(),

@@ -754,17 +754,52 @@ pub(crate) struct PendingOneShotMemory {
     pub(crate) artifact_sequence: u64,
 }
 
+/// Owned request settings captured at explicit Send, independent of edits
+/// made while the authored-message journal acknowledgment is pending.
+#[derive(Debug, Clone)]
+pub(crate) struct FrozenInferenceSettings {
+    pub(crate) model: String,
+    instructions: Option<String>,
+    developer_context: String,
+    pub(crate) request_patch: Value,
+}
+
+impl FrozenInferenceSettings {
+    pub(crate) fn capture(
+        model: &str,
+        instructions: &str,
+        developer_context: String,
+        request_patch: &Value,
+    ) -> Self {
+        Self {
+            model: model.to_owned(),
+            instructions: (!instructions.trim().is_empty()).then(|| instructions.to_owned()),
+            developer_context,
+            request_patch: request_patch.clone(),
+        }
+    }
+
+    pub(crate) fn compose(
+        &self,
+        transcript: Vec<context_composer::TranscriptMessage>,
+    ) -> Result<context_composer::ContextPlan, String> {
+        context_composer::ContextPlan::compose_bounded(
+            context_composer::ContextPolicy::dispatch(),
+            self.instructions.as_deref().unwrap_or_default(),
+            &self.developer_context,
+            transcript,
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct PendingInferenceIntent {
-    pub(crate) model: String,
-    pub(crate) instructions: Option<String>,
-    pub(crate) developer_context: String,
+    pub(crate) settings: FrozenInferenceSettings,
     pub(crate) routed_context: Vec<context_composer::TranscriptMessage>,
     pub(crate) tool_result_context: Vec<context_composer::TranscriptMessage>,
     pub(crate) local_memory_context: Vec<context_composer::TranscriptMessage>,
     pub(crate) controller_result_context: Vec<context_composer::TranscriptMessage>,
     pub(crate) controller_coordination_result_context: Vec<context_composer::TranscriptMessage>,
-    pub(crate) request_patch: Value,
     pub(crate) attachment: Option<attachment_intake::PreparedAttachment>,
     pub(crate) coordination_ids: Vec<u64>,
 }
@@ -1109,6 +1144,39 @@ pub(crate) struct ChatariumApp {
 mod request_correlation_tests {
     use super::*;
     use chatarium_store::{EventStore, MemoryEventStore};
+
+    #[test]
+    fn frozen_send_settings_survive_editor_changes_before_composition() {
+        let mut model = "original-model".to_owned();
+        let mut instructions = "  original instructions  ".to_owned();
+        let mut developer = "original developer context".to_owned();
+        let mut patch = serde_json::json!({"fixture": {"option": "original"}});
+        let frozen =
+            FrozenInferenceSettings::capture(&model, &instructions, developer.clone(), &patch);
+        model = "changed-model".to_owned();
+        instructions = "changed instructions".to_owned();
+        developer = "changed developer context".to_owned();
+        patch["fixture"]["option"] = serde_json::json!("changed");
+        let future = FrozenInferenceSettings::capture(&model, &instructions, developer, &patch);
+        let original_plan = frozen.compose(Vec::new()).unwrap();
+        let future_plan = future.compose(Vec::new()).unwrap();
+        assert_eq!(frozen.model, "original-model");
+        assert_eq!(frozen.request_patch["fixture"]["option"], "original");
+        assert_eq!(
+            original_plan.instructions.as_deref().map(str::trim),
+            Some("original instructions")
+        );
+        assert_eq!(original_plan.messages[0].content, "original developer context");
+        assert_eq!(future.model, "changed-model");
+        assert_eq!(future.request_patch["fixture"]["option"], "changed");
+        assert_eq!(
+            future_plan.instructions.as_deref(),
+            Some("changed instructions")
+        );
+        assert_eq!(future_plan.messages[0].content, "changed developer context");
+        let empty = FrozenInferenceSettings::capture("model", "  ", String::new(), &patch);
+        assert!(empty.compose(Vec::new()).unwrap().instructions.is_none());
+    }
 
     #[test]
     fn dispatch_ack_requires_exact_request_turn_scope_and_model() {
