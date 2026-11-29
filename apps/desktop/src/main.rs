@@ -69,6 +69,7 @@ mod network_health;
 mod offline_reader;
 mod reader_visual_qa;
 mod response_text_provenance;
+mod session_overview;
 mod send_admission_gate;
 mod siwc_activity_transcript;
 mod siwc_bridge;

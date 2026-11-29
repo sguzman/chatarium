@@ -38,6 +38,12 @@ pub(crate) enum PersistCommand {
         conversation_id: LocalConversationId,
         reply: Sender<(Option<u64>, Option<InlineMcpStatus>)>,
     },
+    ProjectSessionOverview {
+        prefix_len: usize,
+        last_sequence: Option<u64>,
+        catalog: crate::local_conversations::LocalConversationCatalog,
+        reply: Sender<Result<crate::session_overview::SessionOverviewProjection, String>>,
+    },
     RetrieveConfirmedProjectOpenViking {
         conversation_id: LocalConversationId,
         generation: u64,
