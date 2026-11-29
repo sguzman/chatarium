@@ -153,11 +153,67 @@ impl SessionAttention {
     }
 }
 
+/// Human-reviewed handoff content, not model-generated instructions or
+/// permission to execute. Journal provenance is checked at preparation time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalSuccessionCheckpoint {
+    pub predecessor: LocalConversationId,
+    pub through_sequence: u64,
+    pub objective: String,
+    pub facts: String,
+    pub pending: String,
+}
+
+impl LocalSuccessionCheckpoint {
+    fn validate(&self) -> Result<(), String> {
+        if self.through_sequence == 0 || self.objective.trim().is_empty() {
+            return Err("checkpoint requires an objective and journal boundary".to_owned());
+        }
+        let size = self.objective.len() + self.facts.len() + self.pending.len();
+        if size > 16 * 1024 {
+            return Err("checkpoint exceeds 16 KiB of UTF-8 text".to_owned());
+        }
+        Ok(())
+    }
+
+    fn from_json(value: &Value) -> Result<Self, String> {
+        let field = |name: &str| {
+            value[name]
+                .as_str()
+                .map(ToOwned::to_owned)
+                .ok_or_else(|| format!("invalid checkpoint field: {name}"))
+        };
+        let checkpoint = Self {
+            predecessor: LocalConversationId::from_str(&field("predecessor")?)
+                .map_err(|error| format!("invalid checkpoint predecessor: {error}"))?,
+            through_sequence: value["through_sequence"]
+                .as_u64()
+                .ok_or("invalid checkpoint journal boundary")?,
+            objective: field("objective")?,
+            facts: field("facts")?,
+            pending: field("pending")?,
+        };
+        checkpoint.validate()?;
+        Ok(checkpoint)
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "predecessor": self.predecessor.to_string(),
+            "through_sequence": self.through_sequence,
+            "objective": self.objective,
+            "facts": self.facts,
+            "pending": self.pending,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LocalConversationCatalog {
     active: Option<LocalConversationId>,
     entries: BTreeMap<String, LocalConversationEntry>,
     attention: BTreeMap<String, SessionAttention>,
+    checkpoints: BTreeMap<String, LocalSuccessionCheckpoint>,
 }
 
 impl LocalConversationCatalog {
@@ -186,6 +242,7 @@ impl LocalConversationCatalog {
             .ok_or_else(|| "local conversation catalog items missing".to_owned())?;
         let mut entries = BTreeMap::new();
         let mut attention = BTreeMap::new();
+        let mut checkpoints = BTreeMap::new();
         for (index, raw) in items.iter().enumerate() {
             let object = raw
                 .as_object()
@@ -201,6 +258,9 @@ impl LocalConversationCatalog {
                     .as_str()
                     .ok_or("invalid local session attention state")?;
                 attention.insert(id.to_string(), SessionAttention::parse(label)?);
+            }
+            if let Some(value) = object.get("checkpoint").filter(|value| !value.is_null()) {
+                checkpoints.insert(id.to_string(), LocalSuccessionCheckpoint::from_json(value)?);
             }
             let title = object
                 .get("title")
@@ -268,10 +328,26 @@ impl LocalConversationCatalog {
         if active.is_some_and(|id| !entries.contains_key(&id.to_string())) {
             return Err("active local conversation is absent from catalog".to_owned());
         }
+        // Every successor must link to a distinct existing predecessor.
+        // Reject malformed cycles instead of recursively resolving them.
+        for id in checkpoints.keys() {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut current = id.clone();
+            while let Some(checkpoint) = checkpoints.get(&current) {
+                if !seen.insert(current) {
+                    return Err("cyclic local succession checkpoint".to_owned());
+                }
+                current = checkpoint.predecessor.to_string();
+                if !entries.contains_key(&current) {
+                    return Err("checkpoint predecessor is absent from catalog".to_owned());
+                }
+            }
+        }
         Ok(Self {
             active,
             entries,
             attention,
+            checkpoints,
         })
     }
 
@@ -290,6 +366,7 @@ impl LocalConversationCatalog {
                     "color": entry.color,
                     "project_directory": entry.project_directory,
                     "attention": self.attention(entry.id).map(SessionAttention::as_str),
+                    "checkpoint": self.checkpoint(entry.id).map(LocalSuccessionCheckpoint::to_json),
                     "archived": entry.archived,
                     "created_at_unix_ms": entry.created_at_unix_ms,
                     "updated_at_unix_ms": entry.updated_at_unix_ms,
@@ -426,6 +503,31 @@ impl LocalConversationCatalog {
             },
         );
         self.active = Some(id);
+    }
+
+    /// Create only local metadata. No transcript copy, permission inheritance,
+    /// project binding, bridge call, or automatic send occurs here.
+    pub fn create_successor(
+        &mut self,
+        id: LocalConversationId,
+        checkpoint: LocalSuccessionCheckpoint,
+        now_ms: u64,
+    ) -> Result<(), String> {
+        checkpoint.validate()?;
+        if self.entries.contains_key(&id.to_string()) {
+            return Err("successor must have a fresh conversation identity".to_owned());
+        }
+        if !self.entries.contains_key(&checkpoint.predecessor.to_string()) {
+            return Err("checkpoint predecessor is absent from catalog".to_owned());
+        }
+        self.create(id, now_ms);
+        self.checkpoints.insert(id.to_string(), checkpoint);
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn checkpoint(&self, id: LocalConversationId) -> Option<&LocalSuccessionCheckpoint> {
+        self.checkpoints.get(&id.to_string())
     }
 
     pub fn set_active(&mut self, id: LocalConversationId, now_ms: u64) -> Result<(), String> {
@@ -811,6 +913,40 @@ mod tests {
         assert_eq!(loaded.attention(first), None);
         assert_eq!(loaded.attention(second), Some(SessionAttention::Qa));
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn local_successor_checkpoint_round_trips_without_changing_predecessor() {
+        let path = temp_path();
+        let predecessor = LocalConversationId::new();
+        let successor = LocalConversationId::new();
+        let mut catalog = LocalConversationCatalog::default();
+        catalog.create(predecessor, 1);
+        let before = catalog.entry(predecessor).unwrap().clone();
+        let checkpoint = LocalSuccessionCheckpoint {
+            predecessor,
+            through_sequence: 42,
+            objective: "Reviewed objective".to_owned(),
+            facts: "Reviewed facts".to_owned(),
+            pending: "Pending work".to_owned(),
+        };
+        let mut invalid = checkpoint.clone();
+        invalid.objective.clear();
+        assert!(catalog.create_successor(successor, invalid, 2).is_err());
+        assert_eq!(catalog.active(), Some(predecessor));
+        catalog
+            .create_successor(successor, checkpoint.clone(), 2)
+            .unwrap();
+        assert_eq!(catalog.active(), Some(successor));
+        assert_eq!(catalog.entry(predecessor), Some(&before));
+        assert_eq!(catalog.checkpoint(predecessor), None);
+        assert!(catalog.entry(successor).unwrap().project_directory.is_none());
+        assert!(catalog.create_successor(successor, checkpoint.clone(), 3).is_err());
+        catalog.save_atomic(&path).unwrap();
+        let loaded = LocalConversationCatalog::load(&path).unwrap();
+        assert_eq!(loaded, catalog);
+        assert_eq!(loaded.checkpoint(successor), Some(&checkpoint));
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
