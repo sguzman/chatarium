@@ -659,6 +659,7 @@ impl ChatariumApp {
                     });
             });
     }
+}
 
 fn metric_card(
     ui: &mut egui::Ui,
