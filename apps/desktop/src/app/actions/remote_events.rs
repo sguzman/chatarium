@@ -426,14 +426,17 @@ impl ChatariumApp {
                                     "user requested stop; local bridge confirmed cancellation; remote completion was not observed",
                                 ),
                             );
-                            let _ = self.queue_turn_event(
+                            let recorded = self.queue_turn_event(
                                 active.turn_id,
                                 EventKind::TransportInterrupted,
                                 interrupted,
                             );
                             self.agent_mcp_flow = None;
-                            self.status =
-                                "stopped locally; remote completion was not observed".to_owned();
+                            self.status = if recorded {
+                                "stopped locally; remote completion was not observed".to_owned()
+                            } else {
+                                "stopped locally, but the interruption could not be queued to the durable journal".to_owned()
+                            };
                         } else {
                             if let Some(active) = self
                                 .active_remote_turn

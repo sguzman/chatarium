@@ -75,6 +75,7 @@ impl SessionSignal {
             Self::Saved | Self::Queued | Self::Waiting => theme::info(),
             Self::Sending | Self::Retrying | Self::Stopping | Self::NeedsReview => theme::warning(),
             Self::Responding | Self::Ready => theme::success(),
+            Self::Stopped => theme::muted(),
             Self::Failed | Self::Unconfirmed => theme::danger(),
         }
     }
@@ -229,7 +230,10 @@ impl ChatariumApp {
             .iter()
             .filter(|row| row.signal.needs_attention())
             .count();
-        let ready = rows.len().saturating_sub(in_flight + attention);
+        let ready = rows
+            .iter()
+            .filter(|row| row.signal == SessionSignal::Ready)
+            .count();
 
         egui::CentralPanel::default()
             .frame(
