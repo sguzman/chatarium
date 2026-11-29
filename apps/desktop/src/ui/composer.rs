@@ -277,20 +277,9 @@ impl ChatariumApp {
                             .map(|active| active.request_id.clone())
                         {
                             if ui.button("Stop generation").clicked() {
-                                match self.remote.send(
-                                    siwc_bridge::BridgeCommand::CancelResponse {
-                                        target_request_id,
-                                    },
-                                ) {
-                                    Ok(()) => {
-                                        self.agent_mcp_flow = None;
-                                        self.status =
-                                            "cancelling active ChatGPT response and MCP continuation…".to_owned();
-                                    }
-                                    Err(error) => {
-                                        self.status =
-                                            format!("failed to cancel active response: {error}");
-                                    }
+                                if let Err(error) = self.request_stop_active_remote_turn() {
+                                    self.status =
+                                        format!("failed to cancel active response: {error}");
                                 }
                             }
                         }

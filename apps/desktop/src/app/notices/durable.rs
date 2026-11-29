@@ -328,6 +328,7 @@ impl ChatariumApp {
                                 command: retry_command,
                                 retries: 0,
                                 retry_at: None,
+                                cancel_requested: false,
                             });
                         }
                         Err(error) => {

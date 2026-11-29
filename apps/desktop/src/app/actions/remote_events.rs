@@ -398,6 +398,54 @@ impl ChatariumApp {
                         }
                     }
                 }
+                siwc_bridge::BridgeEvent::ResponseCancelResult {
+                    target_request_id,
+                    cancelled,
+                } => {
+                    if self
+                        .active_remote_turn
+                        .as_ref()
+                        .is_some_and(|active| active.request_id == target_request_id)
+                    {
+                        if cancelled {
+                            let active = self
+                                .active_remote_turn
+                                .take()
+                                .expect("matched active remote turn");
+                            self.delivery.set(
+                                &target_request_id,
+                                delivery_telemetry::Phase::Cancelled,
+                            );
+                            let interrupted = remote_turn_payload(
+                                active.turn_id,
+                                &target_request_id,
+                                None,
+                                (!active.cumulative_text.is_empty())
+                                    .then_some(active.cumulative_text.as_str()),
+                                Some(
+                                    "user requested stop; local bridge confirmed cancellation; remote completion was not observed",
+                                ),
+                            );
+                            let _ = self.queue_turn_event(
+                                active.turn_id,
+                                EventKind::TransportInterrupted,
+                                interrupted,
+                            );
+                            self.agent_mcp_flow = None;
+                            self.status =
+                                "stopped locally; remote completion was not observed".to_owned();
+                        } else {
+                            if let Some(active) = self
+                                .active_remote_turn
+                                .as_mut()
+                                .filter(|active| active.request_id == target_request_id)
+                            {
+                                active.cancel_requested = false;
+                            }
+                            self.status = "local bridge found no active response to cancel; continuing to observe the outcome".to_owned();
+                        }
+                    }
+                }
                 siwc_bridge::BridgeEvent::Failed { request_id, error } => {
                     if let Some(pending) = self.openviking_summary_in_flight.as_ref() {
                         if request_id.as_deref() == Some(pending.request_id.as_str()) {
@@ -443,6 +491,7 @@ impl ChatariumApp {
                             // retry. A timeout, EOF or failed connection has an unknown
                             // outcome and must NEVER be blindly resubmitted.
                             if error.status == Some(429)
+                                && !active.cancel_requested
                                 && !active.observed_output
                                 && active.retries < delivery_telemetry::MAX_RATE_LIMIT_RETRIES
                             {

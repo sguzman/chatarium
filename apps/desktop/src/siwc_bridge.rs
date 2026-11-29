@@ -99,6 +99,10 @@ pub enum BridgeEvent {
         // Only a stream-observed completed web_search_call can be true.
         web_search_executed: bool,
     },
+    ResponseCancelResult {
+        target_request_id: String,
+        cancelled: bool,
+    },
     CommandSucceeded {
         request_id: Option<String>,
     },
@@ -531,6 +535,17 @@ fn parse_bridge_event(line: &str) -> Option<BridgeEvent> {
                 .and_then(Value::as_str)
                 .map(ToOwned::to_owned);
             let result = value.get("result")?;
+            if let (Some(target_request_id), Some(cancelled)) = (
+                request_id
+                    .as_deref()
+                    .and_then(|id| id.strip_prefix("cancel:")),
+                result.get("cancelled").and_then(Value::as_bool),
+            ) {
+                return Some(BridgeEvent::ResponseCancelResult {
+                    target_request_id: target_request_id.to_owned(),
+                    cancelled,
+                });
+            }
             if let Some(session) = result.get("session").and_then(parse_session) {
                 return Some(BridgeEvent::Session(session));
             }
@@ -999,6 +1014,32 @@ mod tests {
                 "request_id": "cancel:turn-1",
                 "target_request_id": "turn-1"
             })
+        );
+    }
+
+    #[test]
+    fn parses_cancel_response_result_with_target_identity() {
+        let accepted = parse_bridge_event(
+            r#"{"type":"result","request_id":"cancel:turn-1","result":{"cancelled":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            accepted,
+            BridgeEvent::ResponseCancelResult {
+                target_request_id: "turn-1".to_owned(),
+                cancelled: true,
+            }
+        );
+        let missing = parse_bridge_event(
+            r#"{"type":"result","request_id":"cancel:turn-2","result":{"cancelled":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            missing,
+            BridgeEvent::ResponseCancelResult {
+                target_request_id: "turn-2".to_owned(),
+                cancelled: false,
+            }
         );
     }
 

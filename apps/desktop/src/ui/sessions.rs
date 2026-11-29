@@ -12,6 +12,8 @@ enum SessionSignal {
     Responding,
     Retrying,
     Ready,
+    Stopping,
+    Stopped,
     NeedsReview,
     Failed,
     Unconfirmed,
@@ -27,6 +29,7 @@ impl SessionSignal {
             delivery_telemetry::Phase::Streaming => Self::Responding,
             delivery_telemetry::Phase::RetryScheduled => Self::Retrying,
             delivery_telemetry::Phase::Complete => Self::Ready,
+            delivery_telemetry::Phase::Cancelled => Self::Stopped,
             delivery_telemetry::Phase::Failed => Self::Failed,
             delivery_telemetry::Phase::Unconfirmed => Self::Unconfirmed,
         }
@@ -42,6 +45,8 @@ impl SessionSignal {
             Self::Responding => "Responding",
             Self::Retrying => "Retry scheduled",
             Self::Ready => "Ready",
+            Self::Stopping => "Stopping",
+            Self::Stopped => "Stopped locally",
             Self::NeedsReview => "Tool review",
             Self::Failed => "Failed",
             Self::Unconfirmed => "Outcome unknown",
@@ -51,7 +56,12 @@ impl SessionSignal {
     const fn is_in_flight(self) -> bool {
         matches!(
             self,
-            Self::Queued | Self::Sending | Self::Waiting | Self::Responding | Self::Retrying
+            Self::Queued
+                | Self::Sending
+                | Self::Waiting
+                | Self::Responding
+                | Self::Retrying
+                | Self::Stopping
         )
     }
 
@@ -63,7 +73,7 @@ impl SessionSignal {
         match self {
             Self::Idle => theme::muted(),
             Self::Saved | Self::Queued | Self::Waiting => theme::info(),
-            Self::Sending | Self::Retrying | Self::NeedsReview => theme::warning(),
+            Self::Sending | Self::Retrying | Self::Stopping | Self::NeedsReview => theme::warning(),
             Self::Responding | Self::Ready => theme::success(),
             Self::Failed | Self::Unconfirmed => theme::danger(),
         }
@@ -71,9 +81,9 @@ impl SessionSignal {
 
     fn surface(self) -> egui::Color32 {
         match self {
-            Self::Idle | Self::Ready => theme::raised(),
+            Self::Idle | Self::Ready | Self::Stopped => theme::raised(),
             Self::Saved | Self::Queued | Self::Waiting => theme::info_surface(),
-            Self::Sending | Self::Retrying | Self::NeedsReview => theme::warning_surface(),
+            Self::Sending | Self::Retrying | Self::Stopping | Self::NeedsReview => theme::warning_surface(),
             Self::Responding => theme::success_surface(),
             Self::Failed | Self::Unconfirmed => theme::danger_surface(),
         }
@@ -141,6 +151,9 @@ impl ChatariumApp {
             .as_ref()
             .filter(|turn| turn.conversation_id == conversation_id)
         {
+            if turn.cancel_requested {
+                return SessionSignal::Stopping;
+            }
             return if turn.retry_at.is_some() {
                 SessionSignal::Retrying
             } else if turn.observed_output {
@@ -527,6 +540,7 @@ mod tests {
                 SessionSignal::Retrying,
             ),
             (delivery_telemetry::Phase::Complete, SessionSignal::Ready),
+            (delivery_telemetry::Phase::Cancelled, SessionSignal::Stopped),
             (delivery_telemetry::Phase::Failed, SessionSignal::Failed),
             (
                 delivery_telemetry::Phase::Unconfirmed,
@@ -539,6 +553,8 @@ mod tests {
         assert!(SessionSignal::Responding.is_in_flight());
         assert!(SessionSignal::Unconfirmed.needs_attention());
         assert!(SessionSignal::NeedsReview.needs_attention());
+        assert!(SessionSignal::Stopping.is_in_flight());
+        assert!(!SessionSignal::Stopped.is_in_flight());
         assert!(!SessionSignal::Ready.is_in_flight());
     }
 }

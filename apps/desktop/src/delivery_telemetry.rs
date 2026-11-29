@@ -12,6 +12,7 @@ pub enum Phase {
     Streaming,
     RetryScheduled,
     Complete,
+    Cancelled,
     Failed,
     Unconfirmed,
 }
@@ -91,6 +92,7 @@ impl Attempt {
             Phase::Streaming => "ChatGPT responding · streaming",
             Phase::RetryScheduled => "Rate-limited · automatic retry scheduled",
             Phase::Complete => "Assistant finished · waiting for you",
+            Phase::Cancelled => "Stopped locally · remote completion not observed",
             Phase::Failed => "Request failed",
             Phase::Unconfirmed => "Connection lost · outcome unknown; not resent",
         }
@@ -148,7 +150,7 @@ impl Timeline {
                         attempt.first_output_at = Some(now);
                     }
                 }
-                Phase::Complete | Phase::Failed | Phase::Unconfirmed => {
+                Phase::Complete | Phase::Cancelled | Phase::Failed | Phase::Unconfirmed => {
                     attempt.finished_at = Some(now);
                     attempt.retry_at = None;
                 }
@@ -259,6 +261,21 @@ mod tests {
         attempt.phase = Phase::Unconfirmed;
         attempt.finished_at = Some(now);
         assert!(!attempt.slow(Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn confirmed_local_cancellation_is_a_terminal_observation() {
+        let mut timeline = Timeline::default();
+        timeline.begin("chat".to_owned(), "turn".to_owned());
+        timeline.set("turn", Phase::Cancelled);
+        let attempt = timeline.for_conversation("chat").next().unwrap();
+        assert_eq!(attempt.phase, Phase::Cancelled);
+        assert!(attempt.finished_at.is_some());
+        assert!(!attempt.slow(Duration::ZERO));
+        assert_eq!(
+            attempt.label(),
+            "Stopped locally · remote completion not observed"
+        );
     }
 
     #[test]

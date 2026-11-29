@@ -868,6 +868,7 @@ pub(crate) struct ActiveRemoteTurn {
     pub(crate) command: siwc_bridge::BridgeCommand,
     pub(crate) retries: u32,
     pub(crate) retry_at: Option<Instant>,
+    pub(crate) cancel_requested: bool,
 }
 
 #[derive(Debug, Clone)]

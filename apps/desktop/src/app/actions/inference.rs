@@ -15,6 +15,7 @@ impl ChatariumApp {
             active.retry_at = None;
             active.cumulative_text.clear();
             active.observed_output = false;
+            active.cancel_requested = false;
         }
         match self.remote.send(command) {
             Ok(()) => {
@@ -33,6 +34,28 @@ impl ChatariumApp {
                 self.active_remote_turn = None;
             }
         }
+    }
+
+    /// Request local cancellation of the active stream. A stopped state is
+    /// recorded only after the bridge confirms that it found the controller.
+    pub(crate) fn request_stop_active_remote_turn(&mut self) -> Result<(), String> {
+        let request_id = self
+            .active_remote_turn
+            .as_ref()
+            .map(|active| active.request_id.clone())
+            .ok_or_else(|| "no active ChatGPT response to stop".to_owned())?;
+        self.remote.send(siwc_bridge::BridgeCommand::CancelResponse {
+            target_request_id: request_id.clone(),
+        })?;
+        if let Some(active) = self
+            .active_remote_turn
+            .as_mut()
+            .filter(|active| active.request_id == request_id)
+        {
+            active.cancel_requested = true;
+        }
+        self.status = "stop requested; waiting for local bridge confirmation".to_owned();
+        Ok(())
     }
 
     pub(crate) fn start_chatgpt_sign_in(&mut self, repaint: &egui::Context) {
