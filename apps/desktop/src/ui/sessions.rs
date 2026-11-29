@@ -1,5 +1,5 @@
 //! Native overview of local conversation sessions and their observed request states.
-//! This page is read-only apart from explicitly opening or creating a session.
+//! Local attention edits and explicitly requested navigation/cancellation are allowed.
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +58,8 @@ impl SessionSignal {
     const fn next_action(self) -> &'static str {
         match self {
             Self::Idle => "Start a session",
-            Self::Saved | Self::Queued => "Wait for dispatch",
+            Self::Saved => "Review saved message; no active dispatch",
+            Self::Queued => "Wait for dispatch",
             Self::Sending | Self::Waiting | Self::Responding | Self::Retrying | Self::Stopping => {
                 "Wait for request outcome"
             }
@@ -153,6 +154,20 @@ fn excerpt(text: &str, limit: usize) -> String {
         result.push('…');
     }
     result.replace('\n', " ").replace('\r', " ")
+}
+
+// An older completed request must not mask a newer locally saved turn.
+// Current active/pending requests take precedence while they are observed.
+fn matches_current_request(
+    attempt_id: &str,
+    live_request_id: Option<&str>,
+    durable_phase: Option<delivery_telemetry::Phase>,
+    durable_request_id: Option<&str>,
+) -> bool {
+    if let Some(live) = live_request_id {
+        return attempt_id == live;
+    }
+    durable_phase.is_none() || durable_request_id == Some(attempt_id)
 }
 
 impl ChatariumApp {
@@ -349,10 +364,32 @@ impl ChatariumApp {
                 let last_turn_activity_sort =
                     last_turn_activity_ms.unwrap_or(entry.updated_at_unix_ms) as f64;
                 let conversation_id = entry.id.to_string();
-                let latest = self.delivery.for_conversation(&conversation_id).last();
+                let durable_phase = native_search_index.durable_turn_phase(entry.id);
+                let durable_request_id = native_search_index.durable_turn_request_id(entry.id);
+                let live_request_id = self
+                    .active_remote_turn
+                    .as_ref()
+                    .filter(|turn| turn.conversation_id == entry.id)
+                    .map(|turn| turn.request_id.as_str())
+                    .or_else(|| {
+                        self.pending_remote_turn
+                            .as_ref()
+                            .filter(|turn| turn.conversation_id == entry.id)
+                            .map(|turn| turn.request_id.as_str())
+                    });
+                let latest = self.delivery.for_conversation(&conversation_id).last().filter(
+                    |attempt| {
+                        matches_current_request(
+                            &attempt.request_id,
+                            live_request_id,
+                            durable_phase,
+                            durable_request_id,
+                        )
+                    },
+                );
                 let mut signal = self.signal_for_session(entry.id, latest);
                 if signal == SessionSignal::Idle {
-                    if let Some(phase) = native_search_index.durable_turn_phase(entry.id) {
+                    if let Some(phase) = durable_phase {
                         signal = SessionSignal::from_phase(phase);
                     }
                 }
@@ -756,6 +793,38 @@ fn metric_card(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_telemetry_cannot_mask_newer_saved_or_dispatched_turn() {
+        use delivery_telemetry::Phase;
+
+        assert!(!matches_current_request("old", None, Some(Phase::Durable), None));
+        assert!(!matches_current_request(
+            "old",
+            None,
+            Some(Phase::Unconfirmed),
+            Some("new")
+        ));
+        assert!(matches_current_request(
+            "new",
+            None,
+            Some(Phase::Complete),
+            Some("new")
+        ));
+        assert!(matches_current_request(
+            "live",
+            Some("live"),
+            Some(Phase::Durable),
+            None
+        ));
+        assert!(!matches_current_request(
+            "old",
+            Some("live"),
+            Some(Phase::Complete),
+            Some("old")
+        ));
+        assert_ne!(SessionSignal::Saved.next_action(), SessionSignal::Queued.next_action());
+    }
 
     #[test]
     fn every_delivery_phase_has_an_explicit_session_signal() {

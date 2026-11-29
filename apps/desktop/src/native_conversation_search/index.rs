@@ -490,6 +490,13 @@ impl NativeConversationSearchIndex {
             .map(|status| status.phase)
     }
 
+    /// Match current-process telemetry to the latest durable authored turn.
+    pub fn durable_turn_request_id(&self, conversation_id: LocalConversationId) -> Option<&str> {
+        self.last_turn_status
+            .get(&conversation_id)
+            .and_then(|status| status.request_id.as_deref())
+    }
+
     pub fn message_projection(
         &self,
         conversation_id: LocalConversationId,
