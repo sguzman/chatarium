@@ -548,6 +548,13 @@ sleep 0.6
 xdotool mousemove --window "$window" 75 87 click 1
 sleep 0.7
 RESTART_LOG="$OUT/production-restarted.log"
+# Keep the interaction target visible even when the responsive metric grid
+# consumes more vertical space. Filter through the actual search editor.
+read -r sx sy <<< "$(awk '$1 == "CHATARIUM_QA_OVERVIEW_SEARCH" { x=$2; y=$3 } END { print x, y }' "$RESTART_LOG")"
+test -n "$sx" && test -n "$sy"
+xdotool mousemove --window "$window" "$sx" "$sy" click 1
+xdotool type --clearmodifiers --delay 15 "$MARKER"
+sleep 0.7
 attention_trace "$RESTART_LOG" "$attention_owner" 'Some(Qa)' combo >/dev/null
 import -window "$window" "$OUT/production-attention-restarted.png"
 attention_click "$RESTART_LOG" "$attention_owner" 'Some(Qa)' combo
@@ -557,4 +564,35 @@ attention_trace "$RESTART_LOG" "$attention_owner" None combo >/dev/null
 import -window "$window" "$OUT/production-attention-cleared.png"
 python3 tools/qa-native-reader/check_replay.py verify "$JOURNAL" "$OUT/production-before-restart.json" "$MARKER" "$SECOND_MARKER"
 echo "CHATARIUM_QA_ATTENTION_EDIT_RESTART_CLEAR PASS"
+
+# Repaint the real overview at both widths and check actual allocated widget
+# bounds against the horizontal viewport, independent of vertical scrolling.
+check_overview_bounds() {
+    local width="$1" height="$2" label="$3" start
+    start="$(wc -l < "$RESTART_LOG")"
+    xdotool windowsize "$window" "$width" "$height"
+    xdotool mousemove --window "$window" 700 160
+    sleep 0.8
+    import -window "$window" "$OUT/production-overview-$label.png"
+    python3 - "$RESTART_LOG" "$start" "$width" <<'PY'
+from pathlib import Path
+import sys
+
+path, start, width = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+bounds = {}
+for line in path.read_text().splitlines()[start:]:
+    fields = line.split()
+    if len(fields) == 6 and fields[0] == "CHATARIUM_QA_OVERVIEW_BOUNDS":
+        bounds[fields[1]] = tuple(map(float, fields[2:]))
+required = {"LOCAL_SESSIONS", "IN_FLIGHT", "READY", "NEEDS_ATTENTION", "new-session"}
+if not required <= bounds.keys() or not any(k.startswith("actions-") for k in bounds):
+    raise AssertionError(f"missing actual dashboard geometry: {bounds}")
+for kind, (left, right, clip_left, clip_right) in bounds.items():
+    if not (left >= clip_left - 2 and right <= min(clip_right, width) + 2 and right > left):
+        raise AssertionError(f"clipped {kind} at {width}px: {bounds[kind]}")
+print(f"CHATARIUM_QA_OVERVIEW_BOUNDS PASS width={width} widgets={len(bounds)}")
+PY
+}
+check_overview_bounds 1220 760 normal
+check_overview_bounds 930 650 narrow
 

@@ -228,6 +228,7 @@ impl ChatariumApp {
         ctx: &egui::Context,
         native_search_index: &Arc<native_conversation_search::NativeConversationSearchIndex>,
     ) {
+        let qa_trace = std::env::var_os("CHATARIUM_QA_SESSION_TRACE").is_some();
         let entries = self.local_conversation_catalog.entries();
         let search_id = egui::Id::new("chatarium-sessions-overview-search");
         let mut query = ctx
@@ -259,33 +260,31 @@ impl ChatariumApp {
                             .color(theme::muted()),
                         );
                     });
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            if ui
-                                .add_enabled(
-                                    !self.local_conversation_busy(),
-                                    egui::Button::new(
-                                        egui::RichText::new("+  New session").strong(),
-                                    )
-                                    .min_size(egui::vec2(142.0, 36.0)),
-                                )
-                                .clicked()
-                            {
-                                create_session_requested = true;
-                            }
-                        },
+                    let new_session = ui.add_enabled(
+                        !self.local_conversation_busy(),
+                        egui::Button::new(egui::RichText::new("+  New session").strong())
+                            .min_size(egui::vec2(142.0, 36.0)),
                     );
+                    if qa_trace {
+                        trace_overview_bounds(ui, "new-session", new_session.rect);
+                    }
+                    if new_session.clicked() {
+                        create_session_requested = true;
+                    }
                 });
                 ui.add_space(9.0);
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 58.0).max(100.0);
-                    ui.add_sized(
+                    let search = ui.add_sized(
                         [width, 34.0],
                         egui::TextEdit::singleline(&mut query)
                             .id(search_id)
                             .hint_text("Search session titles and local messages…"),
                     );
+                    if qa_trace {
+                        let center = search.rect.center() * ui.ctx().pixels_per_point();
+                        eprintln!("CHATARIUM_QA_OVERVIEW_SEARCH {:.0} {:.0}", center.x, center.y);
+                    }
                     if !query.is_empty() && ui.button("Clear").clicked() {
                         query.clear();
                     }
@@ -339,7 +338,6 @@ impl ChatariumApp {
         // The expensive title and transcript scan runs in the independent
         // overview worker. This frame only joins cached summaries with live
         // lifecycle and catalog metadata.
-        let qa_trace = std::env::var_os("CHATARIUM_QA_SESSION_TRACE").is_some();
         let join_started = qa_trace.then(std::time::Instant::now);
         let mut rows = native_rows
             .iter()
@@ -479,30 +477,26 @@ impl ChatariumApp {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            metric_card(
-                                ui,
+                        let metrics = [
+                            (
                                 "LOCAL SESSIONS",
                                 rows.len(),
                                 "Matching unarchived chats",
                                 theme::text(),
-                            );
-                            metric_card(
-                                ui,
+                            ),
+                            (
                                 "IN FLIGHT",
                                 in_flight,
                                 "Queued, generating or running tools",
                                 theme::success(),
-                            );
-                            metric_card(
-                                ui,
+                            ),
+                            (
                                 "READY",
                                 ready,
                                 "Completed · awaiting input",
                                 theme::info(),
-                            );
-                            metric_card(
-                                ui,
+                            ),
+                            (
                                 "NEEDS ATTENTION",
                                 attention,
                                 "Review or resolve",
@@ -511,8 +505,25 @@ impl ChatariumApp {
                                 } else {
                                     theme::warning()
                                 },
-                            );
-                        });
+                            ),
+                        ];
+                        let columns = if ui.available_width() >= 920.0 {
+                            4
+                        } else if ui.available_width() >= 360.0 {
+                            2
+                        } else {
+                            1
+                        };
+                        for chunk in metrics.chunks(columns) {
+                            ui.columns(columns, |uis| {
+                                for (column, (label, value, detail, color)) in
+                                    uis.iter_mut().zip(chunk.iter().copied())
+                                {
+                                    metric_card(column, label, value, detail, color, qa_trace);
+                                }
+                            });
+                            ui.add_space(6.0);
+                        }
 
                         ui.add_space(24.0);
                         ui.horizontal(|ui| {
@@ -588,9 +599,9 @@ impl ChatariumApp {
                                 .inner_margin(egui::Margin::symmetric(16, 13))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    ui.horizontal_wrapped(|ui| {
+                                    ui.vertical(|ui| {
                                         ui.vertical(|ui| {
-                                            ui.horizontal(|ui| {
+                                            ui.horizontal_wrapped(|ui| {
                                                 ui.colored_label(row.accent, "●");
                                                 ui.label(
                                                     egui::RichText::new(&row.title)
@@ -677,9 +688,7 @@ impl ChatariumApp {
                                                 .color(theme::muted()),
                                             );
                                         });
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
+                                        let actions = ui.horizontal_wrapped(|ui| {
                                                 egui::Frame::default()
                                                     .fill(row.signal.surface())
                                                     .corner_radius(egui::CornerRadius::same(8))
@@ -725,8 +734,10 @@ impl ChatariumApp {
                                                     set_overview(ctx, false);
                                                     ctx.request_repaint();
                                                 }
-                                            },
-                                        );
+                                        });
+                                        if qa_trace {
+                                            trace_overview_bounds(ui, &format!("actions-{}", row.id), actions.response.rect);
+                                        }
                                     });
                                 });
                             ui.horizontal_wrapped(|ui| {
@@ -792,20 +803,33 @@ fn trace_attention_widget(ui: &egui::Ui, response: &egui::Response, kind: &str, 
     }
 }
 
+fn trace_overview_bounds(ui: &egui::Ui, kind: &str, rect: egui::Rect) {
+    let scale = ui.ctx().pixels_per_point();
+    eprintln!(
+        "CHATARIUM_QA_OVERVIEW_BOUNDS {} {:.1} {:.1} {:.1} {:.1}",
+        kind.replace(' ', "_"),
+        rect.min.x * scale,
+        rect.max.x * scale,
+        ui.clip_rect().min.x * scale,
+        ui.clip_rect().max.x * scale
+    );
+}
+
 fn metric_card(
     ui: &mut egui::Ui,
     label: &str,
     value: usize,
     detail: &str,
     value_color: egui::Color32,
+    qa_trace: bool,
 ) {
-    egui::Frame::default()
+    let frame = egui::Frame::default()
         .fill(theme::surface())
         .stroke(egui::Stroke::new(1.0, theme::border()))
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::symmetric(16, 12))
         .show(ui, |ui| {
-            ui.set_min_width(175.0);
+            ui.set_width((ui.available_width() - 2.0).max(1.0));
             ui.label(
                 egui::RichText::new(label)
                     .size(9.0)
@@ -820,6 +844,9 @@ fn metric_card(
             );
             ui.label(egui::RichText::new(detail).size(10.0).color(theme::muted()));
         });
+    if qa_trace {
+        trace_overview_bounds(ui, label, frame.response.rect);
+    }
 }
 
 #[cfg(test)]
