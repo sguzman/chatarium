@@ -517,7 +517,10 @@ impl LocalConversationCatalog {
         if self.entries.contains_key(&id.to_string()) {
             return Err("successor must have a fresh conversation identity".to_owned());
         }
-        if !self.entries.contains_key(&checkpoint.predecessor.to_string()) {
+        if !self
+            .entries
+            .contains_key(&checkpoint.predecessor.to_string())
+        {
             return Err("checkpoint predecessor is absent from catalog".to_owned());
         }
         self.create(id, now_ms);
@@ -940,8 +943,18 @@ mod tests {
         assert_eq!(catalog.active(), Some(successor));
         assert_eq!(catalog.entry(predecessor), Some(&before));
         assert_eq!(catalog.checkpoint(predecessor), None);
-        assert!(catalog.entry(successor).unwrap().project_directory.is_none());
-        assert!(catalog.create_successor(successor, checkpoint.clone(), 3).is_err());
+        assert!(
+            catalog
+                .entry(successor)
+                .unwrap()
+                .project_directory
+                .is_none()
+        );
+        assert!(
+            catalog
+                .create_successor(successor, checkpoint.clone(), 3)
+                .is_err()
+        );
         catalog.save_atomic(&path).unwrap();
         let loaded = LocalConversationCatalog::load(&path).unwrap();
         assert_eq!(loaded, catalog);
