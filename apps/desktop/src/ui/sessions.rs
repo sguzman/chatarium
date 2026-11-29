@@ -171,10 +171,7 @@ impl ChatariumApp {
                     .clone()
                     .filter(|title| !title.trim().is_empty())
                     .unwrap_or_else(|| derived_conversation_title(messages));
-                let latest = self
-                    .delivery
-                    .for_conversation(&entry.id.to_string())
-                    .last();
+                let latest = self.delivery.for_conversation(&entry.id.to_string()).last();
                 let signal = self.signal_for_session(entry.id, latest);
                 let current = self.selected_historical_conversation.is_none()
                     && self.selected_remote_catalog_id.is_none()
@@ -194,10 +191,9 @@ impl ChatariumApp {
                     .last()
                     .map(|message| excerpt(&message.text, 132))
                     .unwrap_or_else(|| "No messages yet".to_owned());
-                let updated = timestamp_display::utc_minute(
-                    entry.updated_at_unix_ms as f64 / 1000.0,
-                )
-                .unwrap_or_else(|| "Time unavailable".to_owned());
+                let updated =
+                    timestamp_display::utc_minute(entry.updated_at_unix_ms as f64 / 1000.0)
+                        .unwrap_or_else(|| "Time unavailable".to_owned());
                 let rgb = entry.accent_rgb();
                 SessionRow {
                     id: entry.id,
@@ -214,10 +210,7 @@ impl ChatariumApp {
             })
             .collect::<Vec<_>>();
 
-        let in_flight = rows
-            .iter()
-            .filter(|row| row.signal.is_in_flight())
-            .count();
+        let in_flight = rows.iter().filter(|row| row.signal.is_in_flight()).count();
         let attention = rows
             .iter()
             .filter(|row| row.signal.needs_attention())
@@ -421,11 +414,13 @@ impl ChatariumApp {
                                                 );
                                             });
                                             ui.add_space(4.0);
-                                            ui.label(
-                                                egui::RichText::new(&row.preview)
-                                                    .size(11.0)
-                                                    .color(theme::info())
-                                                    .truncate(),
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&row.preview)
+                                                        .size(11.0)
+                                                        .color(theme::info()),
+                                                )
+                                                .truncate(),
                                             );
                                         });
                                         ui.with_layout(
@@ -498,11 +493,7 @@ fn metric_card(
                     .strong()
                     .color(value_color),
             );
-            ui.label(
-                egui::RichText::new(detail)
-                    .size(10.0)
-                    .color(theme::muted()),
-            );
+            ui.label(egui::RichText::new(detail).size(10.0).color(theme::muted()));
         });
 }
 
@@ -514,14 +505,32 @@ mod tests {
     fn every_delivery_phase_has_an_explicit_session_signal() {
         let cases = [
             (delivery_telemetry::Phase::Durable, SessionSignal::Saved),
-            (delivery_telemetry::Phase::BridgeQueued, SessionSignal::Queued),
-            (delivery_telemetry::Phase::WireAttempted, SessionSignal::Sending),
-            (delivery_telemetry::Phase::Acknowledged, SessionSignal::Waiting),
-            (delivery_telemetry::Phase::Streaming, SessionSignal::Responding),
-            (delivery_telemetry::Phase::RetryScheduled, SessionSignal::Retrying),
+            (
+                delivery_telemetry::Phase::BridgeQueued,
+                SessionSignal::Queued,
+            ),
+            (
+                delivery_telemetry::Phase::WireAttempted,
+                SessionSignal::Sending,
+            ),
+            (
+                delivery_telemetry::Phase::Acknowledged,
+                SessionSignal::Waiting,
+            ),
+            (
+                delivery_telemetry::Phase::Streaming,
+                SessionSignal::Responding,
+            ),
+            (
+                delivery_telemetry::Phase::RetryScheduled,
+                SessionSignal::Retrying,
+            ),
             (delivery_telemetry::Phase::Complete, SessionSignal::Ready),
             (delivery_telemetry::Phase::Failed, SessionSignal::Failed),
-            (delivery_telemetry::Phase::Unconfirmed, SessionSignal::Unconfirmed),
+            (
+                delivery_telemetry::Phase::Unconfirmed,
+                SessionSignal::Unconfirmed,
+            ),
         ];
         for (phase, expected) in cases {
             assert_eq!(SessionSignal::from_phase(phase), expected);
