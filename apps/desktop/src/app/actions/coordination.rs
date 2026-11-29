@@ -35,6 +35,7 @@ impl ChatariumApp {
                 delivery_telemetry::Phase::Complete => {
                     "model replied; separate coordination reply unverified"
                 }
+                delivery_telemetry::Phase::Cancelled => "request cancelled",
                 delivery_telemetry::Phase::Failed => "request failed",
                 delivery_telemetry::Phase::Unconfirmed => "delivery uncertain; not resent",
             })
