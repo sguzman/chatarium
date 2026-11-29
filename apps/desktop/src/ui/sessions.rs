@@ -346,8 +346,8 @@ impl ChatariumApp {
                 let last_turn_activity = last_turn_activity_ms
                     .and_then(|ms| timestamp_display::utc_minute(ms as f64 / 1000.0))
                     .unwrap_or_else(|| "Unavailable".to_owned());
-                let last_turn_activity_sort = last_turn_activity_ms
-                    .unwrap_or(entry.updated_at_unix_ms) as f64;
+                let last_turn_activity_sort =
+                    last_turn_activity_ms.unwrap_or(entry.updated_at_unix_ms) as f64;
                 let conversation_id = entry.id.to_string();
                 let latest = self.delivery.for_conversation(&conversation_id).last();
                 let mut signal = self.signal_for_session(entry.id, latest);

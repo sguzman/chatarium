@@ -132,7 +132,10 @@ fn update_turn_status(
     ) {
         return;
     }
-    let Some(status) = statuses.get_mut(owner).filter(|status| status.scope == scope) else {
+    let Some(status) = statuses
+        .get_mut(owner)
+        .filter(|status| status.scope == scope)
+    else {
         return;
     };
     let Ok(payload) = serde_json::from_str::<serde_json::Value>(&event.payload) else {
@@ -170,7 +173,9 @@ fn update_turn_status(
         EventKind::RemoteFailureObserved => status.phase = Phase::Failed,
         EventKind::TransportInterrupted if status.phase == Phase::Unconfirmed => {
             if details["detail"].as_str()
-                == Some("user requested stop; local bridge confirmed cancellation; remote completion was not observed")
+                == Some(
+                    "user requested stop; local bridge confirmed cancellation; remote completion was not observed",
+                )
             {
                 status.phase = Phase::Cancelled;
             }
@@ -480,7 +485,9 @@ impl NativeConversationSearchIndex {
         &self,
         conversation_id: LocalConversationId,
     ) -> Option<crate::delivery_telemetry::Phase> {
-        self.last_turn_status.get(&conversation_id).map(|status| status.phase)
+        self.last_turn_status
+            .get(&conversation_id)
+            .map(|status| status.phase)
     }
 
     pub fn message_projection(
@@ -646,7 +653,10 @@ mod bootstrap_cache_tests {
         let mut events = journal.events().to_vec();
         let phase = |events: &[EventEnvelope]| {
             let rebuilt = NativeConversationSearchIndex::build(events).durable_turn_phase(owner);
-            assert_eq!(cached_index(&ctx, events).durable_turn_phase(owner), rebuilt);
+            assert_eq!(
+                cached_index(&ctx, events).durable_turn_phase(owner),
+                rebuilt
+            );
             rebuilt
         };
         let append = |events: &mut Vec<EventEnvelope>, kind, request: &str, detail| {
@@ -669,25 +679,17 @@ mod bootstrap_cache_tests {
             None,
         );
         assert_eq!(phase(&events), Some(Phase::Unconfirmed));
-        append(
-            &mut events,
-            EventKind::RemoteFailureObserved,
-            "first",
-            None,
-        );
-        append(
-            &mut events,
-            EventKind::TransportInterrupted,
-            "first",
-            None,
-        );
+        append(&mut events, EventKind::RemoteFailureObserved, "first", None);
+        append(&mut events, EventKind::TransportInterrupted, "first", None);
         assert_eq!(phase(&events), Some(Phase::Failed));
         append(&mut events, EventKind::DispatchAttempted, "second", None);
         append(
             &mut events,
             EventKind::TransportInterrupted,
             "second",
-            Some("user requested stop; local bridge confirmed cancellation; remote completion was not observed"),
+            Some(
+                "user requested stop; local bridge confirmed cancellation; remote completion was not observed",
+            ),
         );
         assert_eq!(phase(&events), Some(Phase::Cancelled));
         append(&mut events, EventKind::DispatchAttempted, "third", None);
@@ -699,22 +701,13 @@ mod bootstrap_cache_tests {
         );
         assert_eq!(phase(&events), Some(Phase::Complete));
 
-        let next = AuthoredUserMessage::new(
-            owner,
-            LocalTurnId::new(),
-            LocalMessageId::new(),
-            "next",
-        );
+        let next =
+            AuthoredUserMessage::new(owner, LocalTurnId::new(), LocalMessageId::new(), "next");
         chatarium_store::authored::commit_user_message(&mut journal, &next).unwrap();
         let mut new_event = journal.events().last().unwrap().clone();
         new_event.sequence = events.last().unwrap().sequence + 1;
         events.push(new_event);
-        append(
-            &mut events,
-            EventKind::RemoteFailureObserved,
-            "third",
-            None,
-        );
+        append(&mut events, EventKind::RemoteFailureObserved, "third", None);
         assert_eq!(phase(&events), Some(Phase::Durable));
     }
 
