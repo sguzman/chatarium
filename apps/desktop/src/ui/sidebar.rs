@@ -198,6 +198,19 @@ impl ChatariumApp {
                     });
                 });
                 ui.add_space(8.0);
+                if ui
+                    .add_sized(
+                        [sidebar_width.max(1.0), 32.0],
+                        egui::SelectableLabel::new(
+                            sessions::overview_open(ctx),
+                            egui::RichText::new("Overview").strong(),
+                        ),
+                    )
+                    .clicked()
+                {
+                    sessions::set_overview(ctx, true);
+                }
+                ui.add_space(6.0);
                 let coordination_pending = self
                     .coordination_workspace
                     .containers
@@ -2022,6 +2035,7 @@ impl ChatariumApp {
             }
         }
         if create_local_requested {
+            sessions::set_overview(ctx, false);
             let before = self.local_conversation_id;
             self.create_local_conversation();
             if self.local_conversation_id != before {
@@ -2037,6 +2051,7 @@ impl ChatariumApp {
                 });
             }
         } else if let Some(local_conversation_id) = select_local_requested {
+            sessions::set_overview(ctx, false);
             let can_switch = !self.local_conversation_busy();
             let before = self.local_conversation_id;
             self.activate_local_conversation(local_conversation_id);
@@ -2081,8 +2096,10 @@ impl ChatariumApp {
                 }
             }
         } else if let Some(local_conversation_id) = select_historical_requested {
+            sessions::set_overview(ctx, false);
             self.select_historical_conversation(local_conversation_id);
         } else if let Some(remote_conversation_id) = select_remote_requested {
+            sessions::set_overview(ctx, false);
             self.selected_historical_conversation = None;
             self.selected_remote_catalog_id = Some(remote_conversation_id);
             self.historical_messages.clear();

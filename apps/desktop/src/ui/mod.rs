@@ -10,6 +10,7 @@ mod inline_mcp_background;
 mod navigation;
 mod panels;
 mod reader;
+mod sessions;
 mod sidebar;
 pub(crate) mod theme;
 

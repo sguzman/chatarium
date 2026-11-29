@@ -61,6 +61,11 @@ impl ChatariumApp {
             self.send_mirror_controller_command(MirrorControllerCommand::Resume);
         }
 
+        if sessions::overview_open(ctx) {
+            self.render_sessions_overview(ctx, native_search_index);
+            return;
+        }
+
         self.render_conversation_header(
             ctx,
             historical_mode,
