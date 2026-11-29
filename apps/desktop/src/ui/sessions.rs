@@ -350,7 +350,12 @@ impl ChatariumApp {
                     .unwrap_or(entry.updated_at_unix_ms) as f64;
                 let conversation_id = entry.id.to_string();
                 let latest = self.delivery.for_conversation(&conversation_id).last();
-                let signal = self.signal_for_session(entry.id, latest);
+                let mut signal = self.signal_for_session(entry.id, latest);
+                if signal == SessionSignal::Idle {
+                    if let Some(phase) = native_search_index.durable_turn_phase(entry.id) {
+                        signal = SessionSignal::from_phase(phase);
+                    }
+                }
                 let elapsed = latest
                     .filter(|attempt| attempt.phase != delivery_telemetry::Phase::Durable)
                     .map(|attempt| {
