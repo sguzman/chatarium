@@ -123,7 +123,8 @@ struct SessionRow {
     message_count: usize,
     authored_words: usize,
     last_message: String,
-    last_message_sort: f64,
+    last_turn_activity: String,
+    last_turn_activity_sort: f64,
     elapsed: Option<String>,
     next_action: &'static str,
     accent: egui::Color32,
@@ -276,7 +277,7 @@ impl ChatariumApp {
                 });
                 ui.label(
                     egui::RichText::new(
-                        "Search covers local titles and transcript text. Last-message time excludes non-message events; token budget is not exposed by current telemetry.",
+                        "Search covers local titles and transcript text. Turn activity includes owned request observations, not all journal events; token budget is unavailable.",
                     )
                     .size(10.0)
                     .color(theme::muted()),
@@ -341,9 +342,12 @@ impl ChatariumApp {
                             "Time unavailable".to_owned()
                         }
                     });
-                let last_message_sort = last_message_timestamp
-                    .map(|timestamp| timestamp * 1000.0)
-                    .unwrap_or(entry.updated_at_unix_ms as f64);
+                let last_turn_activity_ms = native_search_index.last_turn_activity_ms(entry.id);
+                let last_turn_activity = last_turn_activity_ms
+                    .and_then(|ms| timestamp_display::utc_minute(ms as f64 / 1000.0))
+                    .unwrap_or_else(|| "Unavailable".to_owned());
+                let last_turn_activity_sort = last_turn_activity_ms
+                    .unwrap_or(entry.updated_at_unix_ms) as f64;
                 let conversation_id = entry.id.to_string();
                 let latest = self.delivery.for_conversation(&conversation_id).last();
                 let signal = self.signal_for_session(entry.id, latest);
@@ -384,7 +388,8 @@ impl ChatariumApp {
                     message_count: native_row.summary.message_count,
                     authored_words: native_row.summary.authored_words,
                     last_message,
-                    last_message_sort,
+                    last_turn_activity,
+                    last_turn_activity_sort,
                     elapsed,
                     next_action: signal.next_action(),
                     accent: egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
@@ -394,7 +399,11 @@ impl ChatariumApp {
                 })
             })
             .collect::<Vec<_>>();
-        rows.sort_by(|left, right| right.last_message_sort.total_cmp(&left.last_message_sort));
+        rows.sort_by(|left, right| {
+            right
+                .last_turn_activity_sort
+                .total_cmp(&left.last_turn_activity_sort)
+        });
 
         let in_flight = rows.iter().filter(|row| row.signal.is_in_flight()).count();
         let attention = rows
@@ -576,6 +585,14 @@ impl ChatariumApp {
                                                     egui::RichText::new(format!(
                                                         "Last message {}",
                                                         row.last_message
+                                                    ))
+                                                    .size(10.0)
+                                                    .color(theme::muted()),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "Turn activity {}",
+                                                        row.last_turn_activity
                                                     ))
                                                     .size(10.0)
                                                     .color(theme::muted()),
