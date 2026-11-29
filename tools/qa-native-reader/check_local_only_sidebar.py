@@ -18,7 +18,7 @@ def assert_native_only_sidebar(image):
     # of depending on its former fixed Y coordinate.
     # Require eight consecutive rows, distinguishing it from isolated text.
     consecutive = 0
-    for y in range(120, min(460, image.height - 280)):
+    for y in range(120, min(560, image.height - 200)):
         button = [
             sum(image.getpixel((x, y))[:3]) / 3
             for x in (30, 50, 88)
@@ -37,7 +37,7 @@ def assert_native_only_sidebar(image):
 
 def self_test():
     clean = Image.new("RGB", (1180, 760), (18, 19, 23))
-    for y in range(270, 285):
+    for y in range(500, 515):
         for x in range(20, 100):
             clean.putpixel((x, y), (60, 60, 60))
     assert_native_only_sidebar(clean)

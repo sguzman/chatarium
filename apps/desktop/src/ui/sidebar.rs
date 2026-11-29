@@ -198,18 +198,34 @@ impl ChatariumApp {
                     });
                 });
                 ui.add_space(8.0);
-                if ui
-                    .add_sized(
-                        [sidebar_width.max(1.0), 32.0],
-                        egui::SelectableLabel::new(
-                            sessions::overview_open(ctx),
-                            egui::RichText::new("Overview").strong(),
-                        ),
-                    )
-                    .clicked()
-                {
-                    sessions::set_overview(ctx, true);
-                }
+                let overview_open = sessions::overview_open(ctx);
+                let nav_width = ((sidebar_width - ui.spacing().item_spacing.x) / 2.0).max(1.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_sized(
+                            [nav_width, 32.0],
+                            egui::SelectableLabel::new(
+                                overview_open,
+                                egui::RichText::new("Overview").strong(),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        sessions::set_overview(ctx, true);
+                    }
+                    if ui
+                        .add_sized(
+                            [nav_width, 32.0],
+                            egui::SelectableLabel::new(
+                                !overview_open,
+                                egui::RichText::new("Chats").strong(),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        sessions::set_overview(ctx, false);
+                    }
+                });
                 ui.add_space(6.0);
                 let coordination_pending = self
                     .coordination_workspace

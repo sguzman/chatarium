@@ -55,7 +55,7 @@ jobs:
           bash -n tools/qa-native-reader/production_smoke.sh
           bash -n tools/qa-native-reader/production_draft_smoke.sh
           bash -n tools/qa-native-reader/production_long_reader_smoke.sh
-          python3 -m py_compile tools/qa-native-reader/check_screenshots.py tools/qa-native-reader/check_empty_conversation.py tools/qa-native-reader/check_replay.py tools/qa-native-reader/check_conversation_switch.py tools/qa-native-reader/check_draft_recovery.py tools/qa-native-reader/panel_geometry.py
+          python3 -m py_compile tools/qa-native-reader/check_screenshots.py tools/qa-native-reader/check_empty_conversation.py tools/qa-native-reader/check_replay.py tools/qa-native-reader/check_conversation_switch.py tools/qa-native-reader/check_draft_recovery.py tools/qa-native-reader/panel_geometry.py tools/qa-native-reader/check_sessions_overview.py
           python3 tools/qa-native-reader/check_conversation_switch.py --self-test
           python3 tools/qa-native-reader/panel_geometry.py --self-test
       - name: Build native Chatarium binary

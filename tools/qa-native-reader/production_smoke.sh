@@ -113,6 +113,17 @@ sleep 1
 import -window "$window" "$OUT/production-initial.png"
 python3 tools/qa-native-reader/check_local_only_sidebar.py --self-test
 python3 tools/qa-native-reader/check_local_only_sidebar.py "$OUT/production-initial.png"
+python3 tools/qa-native-reader/check_sessions_overview.py --self-test
+# Exercise both directions of the native workspace navigation. The dashboard
+# must replace the conversation reader, then Chats must restore it without
+# creating or mutating a conversation.
+xdotool mousemove --window "$window" 75 87 click 1
+sleep 0.7
+import -window "$window" "$OUT/production-overview.png"
+xdotool mousemove --window "$window" 210 87 click 1
+sleep 0.7
+import -window "$window" "$OUT/production-chats-returned.png"
+python3 tools/qa-native-reader/check_sessions_overview.py "$OUT/production-initial.png" "$OUT/production-overview.png" "$OUT/production-chats-returned.png"
 
 # An actual user-authored local turn through the production composer and
 # persistence worker. Wait for the durable UserMessageCommitted event rather
@@ -169,7 +180,7 @@ import -window "$window" "$OUT/production-second-empty.png"
 # than guessing from elapsed time or accepting a successful key injection.
 if ! python3 tools/qa-native-reader/check_empty_conversation.py "$OUT/production-initial.png" "$OUT/production-second-empty.png"; then
     echo "Ctrl+Shift+N did not open an empty conversation; retrying via UI button" >&2
-    xdotool mousemove --window "$window" 55 276 click 1
+    xdotool mousemove --window "$window" 55 490 click 1
     sleep 0.9
     import -window "$window" "$OUT/production-second-empty.png"
 fi
@@ -383,7 +394,8 @@ if set(classifications) != {"first", "second"}:
     "initial_px": list(images[0].size),
     "committed_px": list(images[1].size),
     "resized_px": list(images[-1].size),
-    "screenshots": 12,
+    "screenshots": 14,
+    "sessions_overview_navigation": True,
     "durable_user_messages": 2,
     "restarted_process": True,
     "replayed_conversation_screens": classifications,
@@ -399,6 +411,8 @@ PY
 test -d "$OUT/home"
 test -d "$OUT/data"
 test -s "$OUT/production-initial.png"
+test -s "$OUT/production-overview.png"
+test -s "$OUT/production-chats-returned.png"
 test -s "$OUT/production-committed.png"
 test -s "$OUT/production-second-committed.png"
 test -s "$OUT/production-first-returned.png"
