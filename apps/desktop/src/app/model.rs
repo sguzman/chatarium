@@ -780,6 +780,29 @@ pub(crate) struct PendingRemoteTurn {
     pub(crate) request_patch: Value,
 }
 
+impl PendingRemoteTurn {
+    /// A turn can have several request IDs. Only the exact durable dispatch
+    /// acknowledgment for this pending request can release it to the bridge.
+    pub(crate) fn matches_dispatch(&self, turn_id: LocalTurnId, event: &EventEnvelope) -> bool {
+        if self.turn_id != turn_id || event.kind != EventKind::DispatchAttempted {
+            return false;
+        }
+        let scope = chatarium_store::authored::local_turn_scope(turn_id);
+        if event.scope.as_deref() != Some(scope.as_str()) {
+            return false;
+        }
+        let Ok(payload) = serde_json::from_str::<Value>(&event.payload) else {
+            return false;
+        };
+        let turn_text = turn_id.to_string();
+        payload["schema"].as_str() == Some("chatarium-responses-turn-observation")
+            && payload["version"].as_u64() == Some(1)
+            && payload["details"]["local_turn_id"].as_str() == Some(turn_text.as_str())
+            && payload["details"]["request_id"].as_str() == Some(self.request_id.as_str())
+            && payload["details"]["model"].as_str() == Some(self.model.as_str())
+    }
+}
+
 /// One user-authored turn may contain several remote response steps and MCP
 /// calls. All remote steps remain correlated to the ORIGINAL local turn ID.
 /// Tool dispatches are independently journaled before side effects.
@@ -869,6 +892,21 @@ pub(crate) struct ActiveRemoteTurn {
     pub(crate) retries: u32,
     pub(crate) retry_at: Option<Instant>,
     pub(crate) cancel_requested: bool,
+}
+
+impl ActiveRemoteTurn {
+    /// Consume a completion only once, without discarding a different active
+    /// request when an old, duplicate, or unrelated completion arrives.
+    pub(crate) fn take_matching(
+        slot: &mut Option<Self>,
+        request_id: &str,
+    ) -> Option<Self> {
+        if slot.as_ref().is_some_and(|turn| turn.request_id == request_id) {
+            slot.take()
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1065,4 +1103,79 @@ pub(crate) struct ChatariumApp {
     pub(crate) openviking_project_cache: openviking_project_cache::RetrievalCache,
     pub(crate) commit_remote_intents: BTreeMap<u64, PendingInferenceIntent>,
     pub(crate) delivery: delivery_telemetry::Timeline,
+}
+
+#[cfg(test)]
+mod request_correlation_tests {
+    use super::*;
+    use chatarium_store::{EventStore, MemoryEventStore};
+
+    #[test]
+    fn dispatch_ack_requires_exact_request_turn_scope_and_model() {
+        let turn_id = LocalTurnId::new();
+        let pending = PendingRemoteTurn {
+            conversation_id: LocalConversationId::new(),
+            turn_id,
+            request_id: "request-new".to_owned(),
+            model: "fixture-model".to_owned(),
+            input: serde_json::json!([]),
+            instructions: Some("frozen".to_owned()),
+            request_patch: serde_json::json!({}),
+        };
+        let mut journal = MemoryEventStore::default();
+        let scope = chatarium_store::authored::local_turn_scope(turn_id);
+        for (request_id, model, matches) in [
+            ("request-old", "fixture-model", false),
+            ("request-new", "wrong-model", false),
+            ("request-new", "fixture-model", true),
+        ] {
+            journal
+                .append_scoped(
+                    Some(scope.clone()),
+                    EventKind::DispatchAttempted,
+                    remote_turn_payload(turn_id, request_id, Some(model), None, None),
+                )
+                .unwrap();
+            let event = journal.events().last().unwrap();
+            assert_eq!(pending.matches_dispatch(turn_id, event), matches);
+            assert!(!pending.matches_dispatch(LocalTurnId::new(), event));
+            let mut wrong_scope = event.clone();
+            wrong_scope.scope = None;
+            assert!(!pending.matches_dispatch(turn_id, &wrong_scope));
+            let mut wrong_kind = event.clone();
+            wrong_kind.kind = EventKind::AssistantCompletionObserved;
+            assert!(!pending.matches_dispatch(turn_id, &wrong_kind));
+        }
+    }
+
+    #[test]
+    fn completion_consumes_only_matching_active_request_once() {
+        let turn_id = LocalTurnId::new();
+        let owner = LocalConversationId::new();
+        let mut slot = Some(ActiveRemoteTurn {
+            conversation_id: owner,
+            turn_id,
+            request_id: "request-new".to_owned(),
+            cumulative_text: "partial".to_owned(),
+            observed_output: true,
+            source_suspect_logged: false,
+            command: siwc_bridge::BridgeCommand::StreamResponse {
+                request_id: "request-new".to_owned(),
+                model: "fixture-model".to_owned(),
+                input: serde_json::json!([]),
+                instructions: Some("frozen".to_owned()),
+                request_patch: serde_json::json!({}),
+            },
+            retries: 0,
+            retry_at: None,
+            cancel_requested: false,
+        });
+        assert!(ActiveRemoteTurn::take_matching(&mut slot, "request-old").is_none());
+        assert!(slot.is_some());
+        let completed = ActiveRemoteTurn::take_matching(&mut slot, "request-new").unwrap();
+        assert_eq!(completed.turn_id, turn_id);
+        assert_eq!(completed.conversation_id, owner);
+        assert_eq!(completed.cumulative_text, "partial");
+        assert!(ActiveRemoteTurn::take_matching(&mut slot, "request-new").is_none());
+    }
 }

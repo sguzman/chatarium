@@ -257,17 +257,11 @@ impl ChatariumApp {
                         self.dispatch_next_capability_probe();
                         continue;
                     }
-                    if !self
-                        .active_remote_turn
-                        .as_ref()
-                        .is_some_and(|active| active.request_id == request_id)
-                    {
+                    let Some(active) =
+                        ActiveRemoteTurn::take_matching(&mut self.active_remote_turn, &request_id)
+                    else {
                         continue;
-                    }
-                    let active = self
-                        .active_remote_turn
-                        .take()
-                        .expect("matched active remote turn");
+                    };
                     let relation = response_text_provenance::final_source_relation(
                         &active.cumulative_text,
                         &text,

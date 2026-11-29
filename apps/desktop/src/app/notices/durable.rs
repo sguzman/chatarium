@@ -223,7 +223,7 @@ impl ChatariumApp {
                     && self
                         .pending_remote_turn
                         .as_ref()
-                        .is_some_and(|pending| pending.turn_id == turn_id)
+                        .is_some_and(|pending| pending.matches_dispatch(turn_id, &event))
                 {
                     let pending = self
                         .pending_remote_turn
