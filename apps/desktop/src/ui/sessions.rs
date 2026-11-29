@@ -128,6 +128,7 @@ struct SessionRow {
     next_action: &'static str,
     accent: egui::Color32,
     signal: SessionSignal,
+    attention: Option<local_conversations::SessionAttention>,
     current: bool,
 }
 
@@ -388,6 +389,7 @@ impl ChatariumApp {
                     next_action: signal.next_action(),
                     accent: egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
                     signal,
+                    attention: self.local_conversation_catalog.attention(entry.id),
                     current,
                 })
             })
@@ -397,7 +399,7 @@ impl ChatariumApp {
         let in_flight = rows.iter().filter(|row| row.signal.is_in_flight()).count();
         let attention = rows
             .iter()
-            .filter(|row| row.signal.needs_attention())
+            .filter(|row| row.signal.needs_attention() || row.attention.is_some())
             .count();
         let ready = rows
             .iter()
@@ -656,6 +658,42 @@ impl ChatariumApp {
                                         );
                                     });
                                 });
+                            ui.horizontal_wrapped(|ui| {
+                                use local_conversations::SessionAttention;
+
+                                let mut attention = row.attention;
+                                egui::ComboBox::from_id_salt(("session-attention", row.id.to_string()))
+                                    .selected_text(match attention {
+                                        None => "No human attention label",
+                                        Some(SessionAttention::Input) => "Human input required",
+                                        Some(SessionAttention::Qa) => "Human QA required",
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut attention, None, "No label");
+                                        ui.selectable_value(
+                                            &mut attention,
+                                            Some(SessionAttention::Input),
+                                            "Human input required",
+                                        );
+                                        ui.selectable_value(
+                                            &mut attention,
+                                            Some(SessionAttention::Qa),
+                                            "Human QA required",
+                                        );
+                                    });
+                                if attention != row.attention {
+                                    let previous = self.local_conversation_catalog.clone();
+                                    match self.local_conversation_catalog.set_attention(row.id, attention) {
+                                        Ok(()) => {
+                                            if !self.persist_local_conversation_catalog() {
+                                                self.local_conversation_catalog = previous;
+                                            }
+                                        }
+                                        Err(error) => self.status = error,
+                                    }
+                                    ctx.request_repaint();
+                                }
+                            });
                             ui.add_space(9.0);
                         }
                     });
