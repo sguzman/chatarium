@@ -377,16 +377,18 @@ impl ChatariumApp {
                             .filter(|turn| turn.conversation_id == entry.id)
                             .map(|turn| turn.request_id.as_str())
                     });
-                let latest = self.delivery.for_conversation(&conversation_id).last().filter(
-                    |attempt| {
+                let latest = self
+                    .delivery
+                    .for_conversation(&conversation_id)
+                    .last()
+                    .filter(|attempt| {
                         matches_current_request(
                             &attempt.request_id,
                             live_request_id,
                             durable_phase,
                             durable_request_id,
                         )
-                    },
-                );
+                    });
                 let mut signal = self.signal_for_session(entry.id, latest);
                 if signal == SessionSignal::Idle {
                     if let Some(phase) = durable_phase {
@@ -798,7 +800,12 @@ mod tests {
     fn stale_telemetry_cannot_mask_newer_saved_or_dispatched_turn() {
         use delivery_telemetry::Phase;
 
-        assert!(!matches_current_request("old", None, Some(Phase::Durable), None));
+        assert!(!matches_current_request(
+            "old",
+            None,
+            Some(Phase::Durable),
+            None
+        ));
         assert!(!matches_current_request(
             "old",
             None,
@@ -823,7 +830,10 @@ mod tests {
             Some(Phase::Complete),
             Some("old")
         ));
-        assert_ne!(SessionSignal::Saved.next_action(), SessionSignal::Queued.next_action());
+        assert_ne!(
+            SessionSignal::Saved.next_action(),
+            SessionSignal::Queued.next_action()
+        );
     }
 
     #[test]
