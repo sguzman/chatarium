@@ -633,6 +633,92 @@ mod bootstrap_cache_tests {
     use chatarium_store::{EventStore, MemoryEventStore};
 
     #[test]
+    fn durable_phase_requires_matching_dispatch_and_preserves_uncertainty() {
+        use crate::delivery_telemetry::Phase;
+        use chatarium_core::{AuthoredUserMessage, LocalMessageId, LocalTurnId};
+
+        let owner = LocalConversationId::new();
+        let turn = LocalTurnId::new();
+        let mut journal = MemoryEventStore::default();
+        let message = AuthoredUserMessage::new(owner, turn, LocalMessageId::new(), "test");
+        chatarium_store::authored::commit_user_message(&mut journal, &message).unwrap();
+        let ctx = egui::Context::default();
+        let mut events = journal.events().to_vec();
+        let phase = |events: &[EventEnvelope]| {
+            let rebuilt = NativeConversationSearchIndex::build(events).durable_turn_phase(owner);
+            assert_eq!(cached_index(&ctx, events).durable_turn_phase(owner), rebuilt);
+            rebuilt
+        };
+        let append = |events: &mut Vec<EventEnvelope>, kind, request: &str, detail| {
+            events.push(EventEnvelope {
+                sequence: events.last().unwrap().sequence + 1,
+                at_unix_ms: 100,
+                scope: Some(local_turn_scope(turn)),
+                kind,
+                payload: crate::remote_turn_payload(turn, request, None, None, detail),
+            });
+        };
+
+        assert_eq!(phase(&events), Some(Phase::Durable));
+        append(&mut events, EventKind::DispatchAttempted, "first", None);
+        assert_eq!(phase(&events), Some(Phase::Unconfirmed));
+        append(
+            &mut events,
+            EventKind::AssistantCompletionObserved,
+            "wrong",
+            None,
+        );
+        assert_eq!(phase(&events), Some(Phase::Unconfirmed));
+        append(
+            &mut events,
+            EventKind::RemoteFailureObserved,
+            "first",
+            None,
+        );
+        append(
+            &mut events,
+            EventKind::TransportInterrupted,
+            "first",
+            None,
+        );
+        assert_eq!(phase(&events), Some(Phase::Failed));
+        append(&mut events, EventKind::DispatchAttempted, "second", None);
+        append(
+            &mut events,
+            EventKind::TransportInterrupted,
+            "second",
+            Some("user requested stop; local bridge confirmed cancellation; remote completion was not observed"),
+        );
+        assert_eq!(phase(&events), Some(Phase::Cancelled));
+        append(&mut events, EventKind::DispatchAttempted, "third", None);
+        append(
+            &mut events,
+            EventKind::AssistantCompletionObserved,
+            "third",
+            None,
+        );
+        assert_eq!(phase(&events), Some(Phase::Complete));
+
+        let next = AuthoredUserMessage::new(
+            owner,
+            LocalTurnId::new(),
+            LocalMessageId::new(),
+            "next",
+        );
+        chatarium_store::authored::commit_user_message(&mut journal, &next).unwrap();
+        let mut new_event = journal.events().last().unwrap().clone();
+        new_event.sequence = events.last().unwrap().sequence + 1;
+        events.push(new_event);
+        append(
+            &mut events,
+            EventKind::RemoteFailureObserved,
+            "third",
+            None,
+        );
+        assert_eq!(phase(&events), Some(Phase::Durable));
+    }
+
+    #[test]
     fn native_turn_activity_survives_restart_and_excludes_unowned_events() {
         use chatarium_core::{AuthoredUserMessage, LocalMessageId, LocalTurnId};
 
