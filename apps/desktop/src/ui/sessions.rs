@@ -136,7 +136,6 @@ struct SessionRow {
     current: bool,
 }
 
-
 #[derive(Default)]
 struct SessionOverviewCache {
     watermark: Option<(usize, Option<u64>, u64)>,
@@ -150,9 +149,7 @@ struct SessionOverviewCache {
     >,
 }
 
-fn catalog_fingerprint(
-    catalog: &crate::local_conversations::LocalConversationCatalog,
-) -> u64 {
+fn catalog_fingerprint(catalog: &crate::local_conversations::LocalConversationCatalog) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for entry in catalog.entries() {
         entry.id.to_string().hash(&mut hasher);
@@ -190,7 +187,9 @@ fn project_session_overview(
         events.last().map(|event| event.sequence),
         catalog_fingerprint(catalog),
     );
-    let mut state = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut state = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
 
     if let Some(receiver) = state.pending.take() {
         match receiver.try_recv() {
@@ -203,8 +202,9 @@ fn project_session_overview(
                     }
                     Ok(_) => {
                         state.projection = None;
-                        state.error =
-                            Some("durable overview returned a mismatched journal watermark".to_owned());
+                        state.error = Some(
+                            "durable overview returned a mismatched journal watermark".to_owned(),
+                        );
                     }
                     Err(error) => {
                         state.projection = None;
@@ -266,16 +266,16 @@ fn project_session_overview(
     (projection, error, pending)
 }
 
-fn overview_status_color(
-    status: crate::session_overview::SessionOverviewStatus,
-) -> egui::Color32 {
+fn overview_status_color(status: crate::session_overview::SessionOverviewStatus) -> egui::Color32 {
     use crate::session_overview::SessionOverviewStatus as Status;
     match status {
         Status::Running | Status::Ready | Status::Completed => theme::success(),
         Status::Waiting => theme::info(),
-        Status::NeedsInput | Status::NeedsQa | Status::Blocked | Status::Aging | Status::Saturated => {
-            theme::warning()
-        }
+        Status::NeedsInput
+        | Status::NeedsQa
+        | Status::Blocked
+        | Status::Aging
+        | Status::Saturated => theme::warning(),
         Status::Error => theme::danger(),
         Status::Idle | Status::Stopped | Status::Retired => theme::muted(),
     }
@@ -288,9 +288,11 @@ fn overview_status_surface(
     match status {
         Status::Running | Status::Ready | Status::Completed => theme::success_surface(),
         Status::Waiting => theme::info_surface(),
-        Status::NeedsInput | Status::NeedsQa | Status::Blocked | Status::Aging | Status::Saturated => {
-            theme::warning_surface()
-        }
+        Status::NeedsInput
+        | Status::NeedsQa
+        | Status::Blocked
+        | Status::Aging
+        | Status::Saturated => theme::warning_surface(),
         Status::Error => theme::danger_surface(),
         Status::Idle | Status::Stopped | Status::Retired => theme::raised(),
     }
@@ -314,7 +316,11 @@ fn session_identity_summary(
     conversation_id: LocalConversationId,
     overview: Option<&crate::session_overview::SessionOverviewRow>,
 ) -> String {
-    let short_id = conversation_id.to_string().chars().take(8).collect::<String>();
+    let short_id = conversation_id
+        .to_string()
+        .chars()
+        .take(8)
+        .collect::<String>();
     let mut parts = vec![format!("Chat {short_id}")];
     if let Some(overview) = overview {
         if let Some(container_id) = overview.container_id {
@@ -605,10 +611,9 @@ impl ChatariumApp {
                     .updated_at_unix_ms
                     .max(last_message_activity)
                     .max(durable_activity);
-                let last_activity = timestamp_display::utc_minute(
-                    last_activity_unix_ms as f64 / 1000.0,
-                )
-                .unwrap_or_else(|| "Time unavailable".to_owned());
+                let last_activity =
+                    timestamp_display::utc_minute(last_activity_unix_ms as f64 / 1000.0)
+                        .unwrap_or_else(|| "Time unavailable".to_owned());
                 let elapsed = if let Some(started_at) =
                     overview.and_then(|row| row.running_since_unix_ms)
                 {
@@ -623,15 +628,15 @@ impl ChatariumApp {
                         crate::session_overview::SessionOverviewStatus::Waiting
                         | crate::session_overview::SessionOverviewStatus::NeedsInput
                         | crate::session_overview::SessionOverviewStatus::NeedsQa
-                        | crate::session_overview::SessionOverviewStatus::Blocked => overview
-                            .last_activity_unix_ms
-                            .map(|since| {
+                        | crate::session_overview::SessionOverviewStatus::Blocked => {
+                            overview.last_activity_unix_ms.map(|since| {
                                 format!(
                                     "{} {}",
                                     overview.status.label().to_lowercase(),
                                     elapsed_label(now_ms.saturating_sub(since) as f64 / 1000.0)
                                 )
-                            }),
+                            })
+                        }
                         _ => latest
                             .filter(|attempt| attempt.phase != delivery_telemetry::Phase::Durable)
                             .map(|attempt| format!("{:.1}s total", attempt.seconds())),
@@ -670,6 +675,14 @@ impl ChatariumApp {
                 };
                 let next_action = if signal.is_in_flight() || signal.needs_attention() {
                     signal.next_action()
+                } else if overview.is_some_and(|row| row.status.needs_attention()) {
+                    overview
+                        .map(|row| row.status.next_action())
+                        .unwrap_or_else(|| signal.next_action())
+                } else if overview.map_or(true, |row| row.worker_id.is_none())
+                    && signal != SessionSignal::Idle
+                {
+                    signal.next_action()
                 } else {
                     overview
                         .map(|row| row.status.next_action())
@@ -700,11 +713,7 @@ impl ChatariumApp {
                 })
             })
             .collect::<Vec<_>>();
-        rows.sort_by(|left, right| {
-            right
-                .last_activity_sort
-                .total_cmp(&left.last_activity_sort)
-        });
+        rows.sort_by(|left, right| right.last_activity_sort.total_cmp(&left.last_activity_sort));
 
         let in_flight = rows
             .iter()
@@ -719,7 +728,10 @@ impl ChatariumApp {
             .iter()
             .filter(|row| {
                 row.signal.needs_attention()
-                    || row.overview.as_ref().is_some_and(|row| row.status.needs_attention())
+                    || row
+                        .overview
+                        .as_ref()
+                        .is_some_and(|row| row.status.needs_attention())
             })
             .count();
         let ready = rows
@@ -1118,7 +1130,7 @@ fn metric_card(
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::symmetric(16, 12))
         .show(ui, |ui| {
-            ui.set_width(175.0);
+            ui.set_width(160.0);
             ui.label(
                 egui::RichText::new(label)
                     .size(9.0)
