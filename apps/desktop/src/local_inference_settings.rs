@@ -47,6 +47,8 @@ pub struct InferenceSettingsStore {
     entries: BTreeMap<String, ConversationInferenceSettings>,
     explicit_mcp_preferences: BTreeSet<String>,
     read_retry_attempts: u8,
+    // Explicitly saved instruction text, keyed by the exact saved project folder.
+    project_instructions: BTreeMap<String, String>,
 }
 
 impl Default for InferenceSettingsStore {
@@ -55,6 +57,7 @@ impl Default for InferenceSettingsStore {
             entries: BTreeMap::new(),
             explicit_mcp_preferences: BTreeSet::new(),
             read_retry_attempts: DEFAULT_READ_RETRY_ATTEMPTS,
+            project_instructions: BTreeMap::new(),
         }
     }
 }
@@ -149,11 +152,42 @@ impl InferenceSettingsStore {
                 },
             );
         }
+        let mut project_instructions = BTreeMap::new();
+        if let Some(raw) = value.get("project_instructions") {
+            let projects = raw
+                .as_object()
+                .ok_or_else(|| "invalid project instructions map".to_owned())?;
+            for (folder, text) in projects {
+                let text = text
+                    .as_str()
+                    .ok_or_else(|| "invalid project instruction text".to_owned())?;
+                validate_project_instructions(folder, text)?;
+                project_instructions.insert(folder.clone(), text.to_owned());
+            }
+        }
         Ok(Self {
             entries,
             explicit_mcp_preferences,
             read_retry_attempts,
+            project_instructions,
         })
+    }
+
+    /// Reading a template does not change any conversation or request.
+    pub fn project_instructions(&self, folder: &str) -> Option<&str> {
+        self.project_instructions.get(folder).map(String::as_str)
+    }
+
+    /// Save only instruction text, never model, tool or memory permissions.
+    pub fn set_project_instructions(&mut self, folder: &str, text: &str) -> Result<(), String> {
+        validate_project_instructions(folder, text)?;
+        if text.is_empty() {
+            self.project_instructions.remove(folder);
+        } else {
+            self.project_instructions
+                .insert(folder.to_owned(), text.to_owned());
+        }
+        Ok(())
     }
 
     /// Global read-only model discovery retry bound. One attempt disables retries.
@@ -255,6 +289,7 @@ impl InferenceSettingsStore {
             "version": VERSION,
             "read_retry_attempts": self.read_retry_attempts,
             "conversations": conversations,
+            "project_instructions": self.project_instructions,
         }))
         .map_err(|error| format!("failed to encode inference settings: {error}"))?;
         let temporary = path.with_extension("json.tmp");
@@ -263,6 +298,16 @@ impl InferenceSettingsStore {
         fs::rename(&temporary, path)
             .map_err(|error| format!("failed to replace inference settings: {error}"))
     }
+}
+
+fn validate_project_instructions(folder: &str, text: &str) -> Result<(), String> {
+    if folder.is_empty() || folder.len() > 4096 || folder.contains('\0') {
+        return Err("invalid project folder key".to_owned());
+    }
+    if text.len() > MAX_TEXT_BYTES {
+        return Err("project instructions are too large".to_owned());
+    }
+    Ok(())
 }
 
 fn validate(settings: &ConversationInferenceSettings) -> Result<(), String> {
@@ -301,6 +346,51 @@ mod tests {
             "chatarium-local-inference-settings-{}-{nonce}.json",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn project_templates_round_trip_without_implicitly_changing_conversations() {
+        let path = temp_path();
+        let first = LocalConversationId::new();
+        let second = LocalConversationId::new();
+        let mut store = InferenceSettingsStore::default();
+        let settings = ConversationInferenceSettings {
+            instructions: "Conversation-specific text".to_owned(),
+            ..Default::default()
+        };
+        store.set(first, settings.clone()).unwrap();
+        store
+            .set_project_instructions("/projects/alpha", "Keep work reproducible.")
+            .unwrap();
+        store
+            .set_project_instructions("/projects/beta", "Report verified changes.")
+            .unwrap();
+        store.save_atomic(&path).unwrap();
+        let mut loaded = InferenceSettingsStore::load(&path).unwrap();
+        assert_eq!(loaded.for_conversation(first), settings);
+        assert_eq!(loaded.for_conversation(second), Default::default());
+        assert_eq!(
+            loaded.project_instructions("/projects/alpha"),
+            Some("Keep work reproducible.")
+        );
+        assert_eq!(
+            loaded.project_instructions("/projects/beta"),
+            Some("Report verified changes.")
+        );
+        assert_eq!(loaded.project_instructions("/projects/other"), None);
+        loaded.set_project_instructions("/projects/alpha", "").unwrap();
+        assert_eq!(loaded.project_instructions("/projects/alpha"), None);
+        assert!(loaded.set_project_instructions("", "invalid").is_err());
+        assert!(
+            loaded
+                .set_project_instructions("/projects/alpha", &"x".repeat(MAX_TEXT_BYTES + 1))
+                .is_err()
+        );
+        loaded.save_atomic(&path).unwrap();
+        let restored = InferenceSettingsStore::load(&path).unwrap();
+        assert_eq!(restored.project_instructions("/projects/alpha"), None);
+        assert_eq!(restored.for_conversation(first), settings);
+        let _ = fs::remove_file(path);
     }
 
     #[test]

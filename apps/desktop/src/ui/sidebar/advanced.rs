@@ -57,6 +57,49 @@ impl ChatariumApp {
                             )
                             .changed();
 
+                        ui.add_space(6.0);
+                        if let Some(folder) = self
+                            .local_conversation_catalog
+                            .entry(self.local_conversation_id)
+                            .and_then(|entry| entry.project_directory.clone())
+                        {
+                            ui.label(egui::RichText::new("Reusable project instructions").strong());
+                            ui.label(
+                                egui::RichText::new("Save the current text for this exact project folder, or explicitly replace this chat's instructions with the saved text. No automatic application or send.")
+                                    .size(10.0)
+                                    .color(theme::muted()),
+                            );
+                            let template = self.inference_settings.project_instructions(&folder).map(str::to_owned);
+                            let available = self.persist_tx.is_some() && !self.local_conversation_busy();
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.add_enabled(available, egui::Button::new("Save for project")).on_hover_text("Replace the saved project template with the current instructions. Empty text removes the template.").clicked() {
+                                    let mut candidate = self.inference_settings.clone();
+                                    match candidate.set_project_instructions(&folder, &self.conversation_instructions) {
+                                        Ok(()) => {
+                                            if let Some(tx) = &self.persist_tx {
+                                                match tx.send(PersistCommand::SaveInferenceSettings { store: candidate.clone() }) {
+                                                    Ok(()) => {
+                                                        self.inference_settings = candidate;
+                                                        self.status = "project instruction save queued".to_owned();
+                                                    }
+                                                    Err(error) => self.status = format!("project instruction save not queued: {error}"),
+                                                }
+                                            }
+                                        }
+                                        Err(error) => self.status = error,
+                                    }
+                                }
+                                if ui.add_enabled(available && template.is_some(), egui::Button::new("Use saved instructions")).on_hover_text("Replace this chat's editable instruction text. No request is sent.").clicked() {
+                                    if let Some(text) = template {
+                                        self.conversation_instructions = text;
+                                        inference_controls_changed = true;
+                                    }
+                                }
+                            });
+                        } else {
+                            ui.label(egui::RichText::new("Assign a project folder to reuse instructions across local chats.").size(10.0).color(theme::muted()));
+                        }
+
                         ui.add_space(8.0);
                         ui.label(egui::RichText::new("Developer context").strong());
                         ui.label(
