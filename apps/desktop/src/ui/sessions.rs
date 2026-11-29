@@ -171,7 +171,8 @@ impl ChatariumApp {
                     .clone()
                     .filter(|title| !title.trim().is_empty())
                     .unwrap_or_else(|| derived_conversation_title(messages));
-                let latest = self.delivery.for_conversation(&entry.id.to_string()).last();
+                let conversation_id = entry.id.to_string();
+                let latest = self.delivery.for_conversation(&conversation_id).last();
                 let signal = self.signal_for_session(entry.id, latest);
                 let current = self.selected_historical_conversation.is_none()
                     && self.selected_remote_catalog_id.is_none()
