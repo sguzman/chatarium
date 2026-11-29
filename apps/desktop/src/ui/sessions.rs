@@ -157,20 +157,6 @@ impl ChatariumApp {
         conversation_id: LocalConversationId,
         latest: Option<&delivery_telemetry::Attempt>,
     ) -> SessionSignal {
-        if self
-            .agent_mcp_flow
-            .as_ref()
-            .is_some_and(|flow| flow.conversation_id == conversation_id)
-        {
-            return SessionSignal::NeedsReview;
-        }
-        if self
-            .pending_remote_turn
-            .as_ref()
-            .is_some_and(|turn| turn.conversation_id == conversation_id)
-        {
-            return SessionSignal::Queued;
-        }
         if let Some(turn) = self
             .active_remote_turn
             .as_ref()
@@ -179,12 +165,38 @@ impl ChatariumApp {
             if turn.cancel_requested {
                 return SessionSignal::Stopping;
             }
-            return if turn.retry_at.is_some() {
-                SessionSignal::Retrying
-            } else if turn.observed_output {
-                SessionSignal::Responding
+            if turn.retry_at.is_some() {
+                return SessionSignal::Retrying;
+            }
+            if turn.observed_output {
+                return SessionSignal::Responding;
+            }
+            return match latest.map(|attempt| attempt.phase) {
+                Some(delivery_telemetry::Phase::BridgeQueued)
+                | Some(delivery_telemetry::Phase::Durable) => SessionSignal::Queued,
+                Some(delivery_telemetry::Phase::WireAttempted) => SessionSignal::Sending,
+                Some(delivery_telemetry::Phase::Acknowledged) => SessionSignal::Waiting,
+                Some(delivery_telemetry::Phase::Streaming) => SessionSignal::Responding,
+                Some(delivery_telemetry::Phase::RetryScheduled) => SessionSignal::Retrying,
+                _ => SessionSignal::Waiting,
+            };
+        }
+        if self
+            .pending_remote_turn
+            .as_ref()
+            .is_some_and(|turn| turn.conversation_id == conversation_id)
+        {
+            return SessionSignal::Queued;
+        }
+        if let Some(flow) = self
+            .agent_mcp_flow
+            .as_ref()
+            .filter(|flow| flow.conversation_id == conversation_id)
+        {
+            return if flow.policy == mcp_agent_defaults::ToolPolicy::Automatic {
+                SessionSignal::RunningTool
             } else {
-                SessionSignal::Waiting
+                SessionSignal::NeedsReview
             };
         }
         latest
