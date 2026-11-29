@@ -122,6 +122,25 @@ pub(super) fn persistence_worker(
                     });
                 let _ = reply.send(response);
             }
+            PersistCommand::ProjectSessionOverview {
+                prefix_len,
+                last_sequence,
+                catalog,
+                reply,
+            } => {
+                // Full audit replay and cross-domain joins run on this worker,
+                // never in an egui frame. Match the exact visible journal prefix.
+                let response = store
+                    .events()
+                    .get(..prefix_len)
+                    .filter(|events| events.last().map(|event| event.sequence) == last_sequence)
+                    .ok_or_else(|| {
+                        "session overview request does not match the worker's effective journal prefix"
+                            .to_owned()
+                    })
+                    .and_then(|events| crate::session_overview::project(events, &catalog));
+                let _ = reply.send(response);
+            }
             PersistCommand::ProjectInlineMcpStatus {
                 conversation_id,
                 reply,
