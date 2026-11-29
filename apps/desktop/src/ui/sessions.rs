@@ -1,6 +1,7 @@
 //! Native overview of local conversation sessions and their observed request states.
 //! This page is read-only apart from explicitly opening or creating a session.
 use super::*;
+use std::hash::{Hash, Hasher};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SessionSignal {
@@ -123,12 +124,235 @@ struct SessionRow {
     message_count: usize,
     authored_words: usize,
     last_message: String,
-    last_message_sort: f64,
+    last_activity: String,
+    last_activity_sort: f64,
     elapsed: Option<String>,
     next_action: &'static str,
+    identity_summary: String,
+    continuation_summary: Option<String>,
+    overview: Option<crate::session_overview::SessionOverviewRow>,
     accent: egui::Color32,
     signal: SessionSignal,
     current: bool,
+}
+
+
+#[derive(Default)]
+struct SessionOverviewCache {
+    watermark: Option<(usize, Option<u64>, u64)>,
+    requested: Option<(usize, Option<u64>, u64)>,
+    projection: Option<crate::session_overview::SessionOverviewProjection>,
+    error: Option<String>,
+    pending: Option<
+        std::sync::mpsc::Receiver<
+            Result<crate::session_overview::SessionOverviewProjection, String>,
+        >,
+    >,
+}
+
+fn catalog_fingerprint(
+    catalog: &crate::local_conversations::LocalConversationCatalog,
+) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for entry in catalog.entries() {
+        entry.id.to_string().hash(&mut hasher);
+        entry.title.hash(&mut hasher);
+        entry.project_directory.hash(&mut hasher);
+        entry.archived.hash(&mut hasher);
+        entry.updated_at_unix_ms.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Audit replay and cross-domain joins happen on the persistence worker. The
+/// UI only consumes a snapshot matching its exact journal/catalog watermark.
+fn project_session_overview(
+    ctx: &egui::Context,
+    events: &[EventEnvelope],
+    catalog: &crate::local_conversations::LocalConversationCatalog,
+    persist_tx: Option<&Sender<PersistCommand>>,
+) -> (
+    Option<crate::session_overview::SessionOverviewProjection>,
+    Option<String>,
+    bool,
+) {
+    let cache_id = egui::Id::new("chatarium-durable-session-overview");
+    let cache = ctx.data_mut(|data| {
+        data.get_temp::<Arc<Mutex<SessionOverviewCache>>>(cache_id)
+            .unwrap_or_else(|| {
+                let cache = Arc::new(Mutex::new(SessionOverviewCache::default()));
+                data.insert_temp(cache_id, cache.clone());
+                cache
+            })
+    });
+    let current = (
+        events.len(),
+        events.last().map(|event| event.sequence),
+        catalog_fingerprint(catalog),
+    );
+    let mut state = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    if let Some(receiver) = state.pending.take() {
+        match receiver.try_recv() {
+            Ok(result) => {
+                state.watermark = state.requested.take();
+                match result {
+                    Ok(projection) if projection.watermark == current.1 => {
+                        state.projection = Some(projection);
+                        state.error = None;
+                    }
+                    Ok(_) => {
+                        state.projection = None;
+                        state.error =
+                            Some("durable overview returned a mismatched journal watermark".to_owned());
+                    }
+                    Err(error) => {
+                        state.projection = None;
+                        state.error = Some(error);
+                    }
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => state.pending = Some(receiver),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                state.watermark = state.requested.take();
+                state.projection = None;
+                state.error = Some("durable overview projection channel disconnected".to_owned());
+            }
+        }
+    }
+
+    if state.pending.is_none() && state.watermark != Some(current) {
+        if let Some(sender) = persist_tx {
+            let (reply, receiver) = std::sync::mpsc::channel();
+            match sender.send(PersistCommand::ProjectSessionOverview {
+                prefix_len: current.0,
+                last_sequence: current.1,
+                catalog: catalog.clone(),
+                reply,
+            }) {
+                Ok(()) => {
+                    state.requested = Some(current);
+                    state.pending = Some(receiver);
+                    state.error = None;
+                }
+                Err(error) => {
+                    state.watermark = Some(current);
+                    state.projection = None;
+                    state.error = Some(format!("cannot request durable session overview: {error}"));
+                }
+            }
+        } else {
+            state.error = Some("durable session overview is waiting for persistence".to_owned());
+        }
+    }
+
+    let current_projection = state.watermark == Some(current);
+    let projection = if current_projection {
+        state.projection.clone()
+    } else {
+        None
+    };
+    let error = if current_projection {
+        state.error.clone()
+    } else {
+        None
+    };
+    let pending = state.pending.is_some();
+    drop(state);
+
+    if pending {
+        ctx.request_repaint_after(std::time::Duration::from_millis(75));
+    }
+    (projection, error, pending)
+}
+
+fn overview_status_color(
+    status: crate::session_overview::SessionOverviewStatus,
+) -> egui::Color32 {
+    use crate::session_overview::SessionOverviewStatus as Status;
+    match status {
+        Status::Running | Status::Ready | Status::Completed => theme::success(),
+        Status::Waiting => theme::info(),
+        Status::NeedsInput | Status::NeedsQa | Status::Blocked | Status::Aging | Status::Saturated => {
+            theme::warning()
+        }
+        Status::Error => theme::danger(),
+        Status::Idle | Status::Stopped | Status::Retired => theme::muted(),
+    }
+}
+
+fn overview_status_surface(
+    status: crate::session_overview::SessionOverviewStatus,
+) -> egui::Color32 {
+    use crate::session_overview::SessionOverviewStatus as Status;
+    match status {
+        Status::Running | Status::Ready | Status::Completed => theme::success_surface(),
+        Status::Waiting => theme::info_surface(),
+        Status::NeedsInput | Status::NeedsQa | Status::Blocked | Status::Aging | Status::Saturated => {
+            theme::warning_surface()
+        }
+        Status::Error => theme::danger_surface(),
+        Status::Idle | Status::Stopped | Status::Retired => theme::raised(),
+    }
+}
+
+fn elapsed_label(seconds: f64) -> String {
+    if seconds < 60.0 {
+        format!("{seconds:.0}s")
+    } else if seconds < 3600.0 {
+        format!("{}m", (seconds / 60.0).floor() as u64)
+    } else if seconds < 86_400.0 {
+        let hours = (seconds / 3600.0).floor() as u64;
+        let minutes = ((seconds % 3600.0) / 60.0).floor() as u64;
+        format!("{hours}h {minutes}m")
+    } else {
+        format!("{}d", (seconds / 86_400.0).floor() as u64)
+    }
+}
+
+fn session_identity_summary(
+    conversation_id: LocalConversationId,
+    overview: Option<&crate::session_overview::SessionOverviewRow>,
+) -> String {
+    let short_id = conversation_id.to_string().chars().take(8).collect::<String>();
+    let mut parts = vec![format!("Chat {short_id}")];
+    if let Some(overview) = overview {
+        if let Some(container_id) = overview.container_id {
+            parts.push(format!("Container {container_id:?}"));
+        }
+        if let Some(session_id) = overview.session_id {
+            parts.push(format!("Local session #{}", session_id.get()));
+        }
+        if let Some(worker_id) = overview.worker_id {
+            parts.push(format!("Worker #{}", worker_id.get()));
+        }
+        if let Some(goal_id) = overview.goal_id {
+            parts.push(format!("Goal #{}", goal_id.get()));
+        }
+        if let Some(controller_id) = overview.controller_session_id {
+            parts.push(format!("Controller #{}", controller_id.get()));
+        }
+        if overview.session_count > 1 {
+            parts.push(format!("{} sessions", overview.session_count));
+        }
+        if overview.supervised_worker_count > 0 {
+            parts.push(format!("Supervises {}", overview.supervised_worker_count));
+        }
+    }
+    parts.join(" · ")
+}
+
+fn continuation_summary(
+    overview: Option<&crate::session_overview::SessionOverviewRow>,
+) -> Option<String> {
+    let overview = overview?;
+    let allowance = overview.continuation_allowance?;
+    let remaining = overview.continuation_remaining?;
+    Some(format!(
+        "Continuation permits {remaining}/{allowance} remaining · {} issued · {} used",
+        overview.continuation_issued.unwrap_or_default(),
+        overview.continuation_consumed.unwrap_or_default(),
+    ))
 }
 
 pub(super) fn overview_open(ctx: &egui::Context) -> bool {
@@ -212,6 +436,24 @@ impl ChatariumApp {
         native_search_index: &Arc<native_conversation_search::NativeConversationSearchIndex>,
     ) {
         let entries = self.local_conversation_catalog.entries();
+        let (overview_projection, overview_error, overview_pending) = project_session_overview(
+            ctx,
+            &self.events,
+            &self.local_conversation_catalog,
+            self.persist_tx.as_ref(),
+        );
+        let overview_by_conversation = overview_projection
+            .as_ref()
+            .map(|projection| {
+                projection
+                    .rows
+                    .iter()
+                    .filter(|row| !row.archived)
+                    .map(|row| (row.conversation_id, row))
+                    .collect::<BTreeMap<_, _>>()
+            })
+            .unwrap_or_default();
+        let now_ms = unix_now_ms();
         let search_id = egui::Id::new("chatarium-sessions-overview-search");
         let mut query = ctx
             .data_mut(|data| data.get_temp::<String>(search_id))
@@ -275,11 +517,20 @@ impl ChatariumApp {
                 });
                 ui.label(
                     egui::RichText::new(
-                        "Search covers local titles and transcript text. Last-message time excludes non-message events; token budget is not exposed by current telemetry.",
+                        "Search covers local titles and transcript text. Durable session state is journal-replayed; context-token budget is not exposed by current telemetry.",
                     )
                     .size(10.0)
                     .color(theme::muted()),
                 );
+                if let Some(error) = &overview_error {
+                    ui.colored_label(theme::warning(), format!("Lifecycle status unavailable: {error}"));
+                } else if overview_pending {
+                    ui.label(
+                        egui::RichText::new("Refreshing durable lifecycle status…")
+                            .size(10.0)
+                            .color(theme::muted()),
+                    );
+                }
             });
         ctx.data_mut(|data| data.insert_temp(search_id, query.clone()));
 
@@ -340,25 +591,62 @@ impl ChatariumApp {
                             "Time unavailable".to_owned()
                         }
                     });
-                let last_message_sort = last_message_timestamp
-                    .map(|timestamp| timestamp * 1000.0)
-                    .unwrap_or(entry.updated_at_unix_ms as f64);
+                let overview = overview_by_conversation.get(&entry.id).copied();
                 let conversation_id = entry.id.to_string();
                 let latest = self.delivery.for_conversation(&conversation_id).last();
                 let signal = self.signal_for_session(entry.id, latest);
-                let elapsed = latest
-                    .filter(|attempt| attempt.phase != delivery_telemetry::Phase::Durable)
-                    .map(|attempt| {
-                        if signal.is_in_flight() {
-                            format!("{:.1}s elapsed", attempt.seconds())
-                        } else {
-                            format!("{:.1}s total", attempt.seconds())
-                        }
-                    });
+                let last_message_activity = last_message_timestamp
+                    .map(|timestamp| (timestamp * 1000.0).max(0.0) as u64)
+                    .unwrap_or_default();
+                let durable_activity = overview
+                    .and_then(|row| row.last_activity_unix_ms)
+                    .unwrap_or_default();
+                let last_activity_unix_ms = entry
+                    .updated_at_unix_ms
+                    .max(last_message_activity)
+                    .max(durable_activity);
+                let last_activity = timestamp_display::utc_minute(
+                    last_activity_unix_ms as f64 / 1000.0,
+                )
+                .unwrap_or_else(|| "Time unavailable".to_owned());
+                let elapsed = if let Some(started_at) =
+                    overview.and_then(|row| row.running_since_unix_ms)
+                {
+                    Some(format!(
+                        "running {}",
+                        elapsed_label(now_ms.saturating_sub(started_at) as f64 / 1000.0)
+                    ))
+                } else if signal.is_in_flight() {
+                    latest.map(|attempt| format!("{:.1}s elapsed", attempt.seconds()))
+                } else if let Some(overview) = overview {
+                    match overview.status {
+                        crate::session_overview::SessionOverviewStatus::Waiting
+                        | crate::session_overview::SessionOverviewStatus::NeedsInput
+                        | crate::session_overview::SessionOverviewStatus::NeedsQa
+                        | crate::session_overview::SessionOverviewStatus::Blocked => overview
+                            .last_activity_unix_ms
+                            .map(|since| {
+                                format!(
+                                    "{} {}",
+                                    overview.status.label().to_lowercase(),
+                                    elapsed_label(now_ms.saturating_sub(since) as f64 / 1000.0)
+                                )
+                            }),
+                        _ => latest
+                            .filter(|attempt| attempt.phase != delivery_telemetry::Phase::Durable)
+                            .map(|attempt| format!("{:.1}s total", attempt.seconds())),
+                    }
+                } else {
+                    latest
+                        .filter(|attempt| attempt.phase != delivery_telemetry::Phase::Durable)
+                        .map(|attempt| format!("{:.1}s total", attempt.seconds()))
+                };
                 let current = self.selected_historical_conversation.is_none()
                     && self.selected_remote_catalog_id.is_none()
                     && self.local_conversation_id == entry.id;
-                let project_path = entry.project_directory.clone();
+                let project_path = overview
+                    .and_then(|row| row.project_directory.clone())
+                    .or_else(|| entry.project_directory.clone());
                 let project = project_path
                     .as_deref()
                     .map(|path| {
@@ -373,35 +661,75 @@ impl ChatariumApp {
                     .last()
                     .map(|message| excerpt(&message.text, 132))
                     .unwrap_or_else(|| "No messages yet".to_owned());
+                let title = if native_row.title.trim().is_empty() {
+                    overview
+                        .map(|row| row.title.clone())
+                        .unwrap_or_else(|| native_row.title.clone())
+                } else {
+                    native_row.title.clone()
+                };
+                let next_action = if signal.is_in_flight() || signal.needs_attention() {
+                    signal.next_action()
+                } else {
+                    overview
+                        .map(|row| row.status.next_action())
+                        .unwrap_or_else(|| signal.next_action())
+                };
+                let identity_summary = session_identity_summary(entry.id, overview);
+                let continuation_summary = continuation_summary(overview);
                 let rgb = entry.accent_rgb();
                 Some(SessionRow {
                     id: entry.id,
-                    title: native_row.title.clone(),
+                    title,
                     project,
                     project_path,
                     preview,
                     message_count: native_row.summary.message_count,
                     authored_words: native_row.summary.authored_words,
                     last_message,
-                    last_message_sort,
+                    last_activity,
+                    last_activity_sort: last_activity_unix_ms as f64,
                     elapsed,
-                    next_action: signal.next_action(),
+                    next_action,
+                    identity_summary,
+                    continuation_summary,
+                    overview: overview.cloned(),
                     accent: egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
                     signal,
                     current,
                 })
             })
             .collect::<Vec<_>>();
-        rows.sort_by(|left, right| right.last_message_sort.total_cmp(&left.last_message_sort));
+        rows.sort_by(|left, right| {
+            right
+                .last_activity_sort
+                .total_cmp(&left.last_activity_sort)
+        });
 
-        let in_flight = rows.iter().filter(|row| row.signal.is_in_flight()).count();
+        let in_flight = rows
+            .iter()
+            .filter(|row| {
+                row.signal.is_in_flight()
+                    || row.overview.as_ref().is_some_and(|row| {
+                        row.status == crate::session_overview::SessionOverviewStatus::Running
+                    })
+            })
+            .count();
         let attention = rows
             .iter()
-            .filter(|row| row.signal.needs_attention())
+            .filter(|row| {
+                row.signal.needs_attention()
+                    || row.overview.as_ref().is_some_and(|row| row.status.needs_attention())
+            })
             .count();
         let ready = rows
             .iter()
-            .filter(|row| row.signal == SessionSignal::Ready)
+            .filter(|row| {
+                row.signal == SessionSignal::Ready
+                    || row.overview.as_ref().is_some_and(|row| {
+                        row.status == crate::session_overview::SessionOverviewStatus::Ready
+                    })
+            })
             .count();
 
         egui::CentralPanel::default()
@@ -448,6 +776,20 @@ impl ChatariumApp {
                                 },
                             );
                         });
+
+                        if let Some(projection) = &overview_projection {
+                            if projection.pending_approvals_total > 0 {
+                                ui.colored_label(
+                                    theme::warning(),
+                                    format!(
+                                        "{} pending approval{} · {} not attributable to a local session",
+                                        projection.pending_approvals_total,
+                                        if projection.pending_approvals_total == 1 { "" } else { "s" },
+                                        projection.unattributed_pending_approvals
+                                    ),
+                                );
+                            }
+                        }
 
                         ui.add_space(24.0);
                         ui.horizontal(|ui| {
@@ -523,8 +865,12 @@ impl ChatariumApp {
                                 .inner_margin(egui::Margin::symmetric(16, 13))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    ui.horizontal_wrapped(|ui| {
+                                    ui.horizontal(|ui| {
+                                        let action_width = 176.0;
+                                        let left_width =
+                                            (ui.available_width() - action_width - 12.0).max(160.0);
                                         ui.vertical(|ui| {
+                                            ui.set_width(left_width);
                                             ui.horizontal(|ui| {
                                                 ui.colored_label(row.accent, "●");
                                                 ui.label(
@@ -578,6 +924,21 @@ impl ChatariumApp {
                                                     .size(10.0)
                                                     .color(theme::muted()),
                                                 );
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "Last activity {}",
+                                                        row.last_activity
+                                                    ))
+                                                    .size(10.0)
+                                                    .color(theme::muted()),
+                                                )
+                                                .on_hover_text(
+                                                    row.overview
+                                                        .as_ref()
+                                                        .and_then(|overview| overview.last_activity_sequence)
+                                                        .map(|sequence| format!("Last durable journal sequence: {sequence}"))
+                                                        .unwrap_or_else(|| "Last observed local activity".to_owned()),
+                                                );
                                                 if let Some(elapsed) = &row.elapsed {
                                                     ui.label(
                                                         egui::RichText::new(elapsed)
@@ -586,6 +947,33 @@ impl ChatariumApp {
                                                     );
                                                 }
                                             });
+                                            ui.label(
+                                                egui::RichText::new(&row.identity_summary)
+                                                    .size(10.0)
+                                                    .color(theme::muted()),
+                                            );
+                                            if let Some(overview) = &row.overview {
+                                                if let Some(phase) = overview.session_phase {
+                                                    ui.label(
+                                                        egui::RichText::new(format!("Session phase · {phase:?}"))
+                                                            .size(10.0)
+                                                            .color(theme::muted()),
+                                                    );
+                                                }
+                                                if overview.pending_approvals > 0 {
+                                                    ui.colored_label(
+                                                        theme::warning(),
+                                                        format!("{} pending approval{}", overview.pending_approvals, if overview.pending_approvals == 1 { "" } else { "s" }),
+                                                    );
+                                                }
+                                            }
+                                            if let Some(summary) = &row.continuation_summary {
+                                                ui.label(
+                                                    egui::RichText::new(summary)
+                                                        .size(10.0)
+                                                        .color(theme::info()),
+                                                );
+                                            }
                                             ui.add_space(4.0);
                                             ui.add(
                                                 egui::Label::new(
@@ -604,56 +992,110 @@ impl ChatariumApp {
                                                 .color(theme::muted()),
                                             );
                                         });
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                egui::Frame::default()
-                                                    .fill(row.signal.surface())
-                                                    .corner_radius(egui::CornerRadius::same(8))
-                                                    .inner_margin(egui::Margin::symmetric(10, 6))
-                                                    .show(ui, |ui| {
-                                                        ui.label(
-                                                            egui::RichText::new(row.signal.label())
-                                                                .size(10.0)
-                                                                .strong()
-                                                                .color(row.signal.color()),
-                                                        );
-                                                    });
-                                                if active_request_id.is_some() {
-                                                    if ui.button("Stop generation").clicked() {
-                                                        if let Err(error) =
-                                                            self.request_stop_active_remote_turn()
-                                                        {
-                                                            self.status = format!(
-                                                                "failed to cancel active response: {error}"
+                                        ui.vertical(|ui| {
+                                            ui.set_width(action_width);
+                                            ui.horizontal_wrapped(|ui| {
+                                                if let Some(overview) = &row.overview {
+                                                    egui::Frame::default()
+                                                        .fill(overview_status_surface(overview.status))
+                                                        .corner_radius(egui::CornerRadius::same(8))
+                                                        .inner_margin(egui::Margin::symmetric(9, 5))
+                                                        .show(ui, |ui| {
+                                                            ui.label(
+                                                                egui::RichText::new(overview.status.label())
+                                                                    .size(10.0)
+                                                                    .strong()
+                                                                    .color(overview_status_color(overview.status)),
                                                             );
-                                                        }
-                                                        ctx.request_repaint();
-                                                    }
-                                                } else if continuation_active {
-                                                    if ui.button("Stop continuation").clicked() {
-                                                        self.agent_mcp_flow = None;
-                                                        self.status = "MCP continuation stopped. Already-dispatched tools retain their audited one-shot outcome.".to_owned();
-                                                        ctx.request_repaint();
-                                                    }
-                                                } else if row.current {
-                                                    if ui.button("Return to chat").clicked() {
-                                                        set_overview(ctx, false);
-                                                        ctx.request_repaint();
-                                                    }
-                                                } else if ui
-                                                    .add_enabled(
-                                                        !self.local_conversation_busy(),
-                                                        egui::Button::new("Open"),
+                                                        });
+                                                } else {
+                                                    egui::Frame::default()
+                                                        .fill(theme::raised())
+                                                        .corner_radius(egui::CornerRadius::same(8))
+                                                        .inner_margin(egui::Margin::symmetric(9, 5))
+                                                        .show(ui, |ui| {
+                                                            ui.label(
+                                                                egui::RichText::new(if overview_pending { "SYNCING" } else { "UNKNOWN" })
+                                                                    .size(10.0)
+                                                                    .strong()
+                                                                    .color(theme::muted()),
+                                                            );
+                                                        });
+                                                }
+                                                if row.signal != SessionSignal::Idle {
+                                                    egui::Frame::default()
+                                                        .fill(row.signal.surface())
+                                                        .corner_radius(egui::CornerRadius::same(8))
+                                                        .inner_margin(egui::Margin::symmetric(9, 5))
+                                                        .show(ui, |ui| {
+                                                            ui.label(
+                                                                egui::RichText::new(format!("Request · {}", row.signal.label()))
+                                                                    .size(9.0)
+                                                                    .strong()
+                                                                    .color(row.signal.color()),
+                                                            );
+                                                        });
+                                                }
+                                            });
+                                            if active_request_id.is_some()
+                                                && ui
+                                                    .add_sized([action_width, 28.0], egui::Button::new("Stop generation"))
+                                                    .clicked()
+                                            {
+                                                if let Err(error) = self.request_stop_active_remote_turn() {
+                                                    self.status = format!("failed to cancel active response: {error}");
+                                                }
+                                                ctx.request_repaint();
+                                            }
+                                            if continuation_active
+                                                && ui
+                                                    .add_sized([action_width, 28.0], egui::Button::new("Stop continuation"))
+                                                    .clicked()
+                                            {
+                                                self.agent_mcp_flow = None;
+                                                self.status = "MCP continuation stopped. Already-dispatched tools retain their audited one-shot outcome.".to_owned();
+                                                ctx.request_repaint();
+                                            }
+                                            if let Some(overview) = &row.overview {
+                                                if let (Some(worker_id), Some(goal_id)) =
+                                                    (overview.worker_id, overview.goal_id)
+                                                    && matches!(
+                                                        overview.worker_phase,
+                                                        Some(WorkerPhase::Ready | WorkerPhase::Working | WorkerPhase::NeedsInput | WorkerPhase::Blocked)
                                                     )
+                                                {
+                                                    if ui
+                                                        .add_enabled(
+                                                            !self.lifecycle_command_pending && self.persist_tx.is_some(),
+                                                            egui::Button::new("Stop goal").min_size(egui::vec2(action_width, 28.0)),
+                                                        )
+                                                        .on_hover_text("Records a durable stop for this worker goal. Use Stop generation to cancel an in-flight model response.")
+                                                        .clicked()
+                                                    {
+                                                        self.transition_worker(worker_id, goal_id, WorkerAction::Stop);
+                                                    }
+                                                }
+                                            }
+                                            if row.current {
+                                                if ui
+                                                    .add_sized([action_width, 28.0], egui::Button::new("Return to chat"))
                                                     .clicked()
                                                 {
-                                                    self.activate_local_conversation(row.id);
                                                     set_overview(ctx, false);
                                                     ctx.request_repaint();
                                                 }
-                                            },
-                                        );
+                                            } else if ui
+                                                .add_enabled(
+                                                    !self.local_conversation_busy(),
+                                                    egui::Button::new("Open").min_size(egui::vec2(action_width, 28.0)),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.activate_local_conversation(row.id);
+                                                set_overview(ctx, false);
+                                                ctx.request_repaint();
+                                            }
+                                        });
                                     });
                                 });
                             ui.add_space(9.0);
@@ -676,7 +1118,7 @@ fn metric_card(
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::symmetric(16, 12))
         .show(ui, |ui| {
-            ui.set_min_width(175.0);
+            ui.set_width(175.0);
             ui.label(
                 egui::RichText::new(label)
                     .size(9.0)

@@ -2,7 +2,6 @@
 //!
 //! All audit replay and cross-domain joins execute on the persistence worker.
 //! The UI receives a snapshot; it never invents session or worker state.
-#![allow(dead_code)] // The UI consumes these fields in the following C2 increment.
 
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
