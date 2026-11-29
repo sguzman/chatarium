@@ -45,10 +45,10 @@ def self_test():
     from PIL import ImageDraw
 
     draw = ImageDraw.Draw(overview)
-    draw.rectangle((330, 40, 700, 100), fill=(27, 29, 34))
-    draw.rectangle((330, 130, 540, 220), fill=(34, 37, 43))
-    draw.rectangle((560, 130, 770, 220), fill=(34, 37, 43))
-    draw.rectangle((330, 240, 950, 340), fill=(27, 29, 34))
+    draw.rectangle((330, 40, 700, 100), fill=(72, 78, 88))
+    draw.rectangle((330, 130, 540, 220), fill=(92, 100, 112))
+    draw.rectangle((560, 130, 770, 220), fill=(92, 100, 112))
+    draw.rectangle((330, 240, 950, 340), fill=(72, 78, 88))
     deltas = check(initial, overview, returned)
     assert deltas[0] >= 30_000 and deltas[1] == 0, deltas
     try:
