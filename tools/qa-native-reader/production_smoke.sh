@@ -90,6 +90,7 @@ env -i \
     LIBGL_ALWAYS_SOFTWARE=1 \
     CHATARIUM_DATA_DIR="$OUT/data" \
     CHATARIUM_QA_SHORTCUT_TRACE=1 \
+    CHATARIUM_QA_SESSION_TRACE=1 \
     "$ROOT/target/debug/chatarium-desktop" >"$LOG" 2>&1 &
 app_pid=$!
 window=""
@@ -120,6 +121,84 @@ python3 tools/qa-native-reader/check_sessions_overview.py --self-test
 xdotool mousemove --window "$window" 75 87 click 1
 sleep 0.7
 import -window "$window" "$OUT/production-overview.png"
+
+# Use actual egui widget geometry, not a test-only mutation command.
+# Each click follows a fresh paint of the intended state on the real window.
+attention_trace() {
+    local log="$1" id="$2" state="$3" kind="$4"
+    for _ in $(seq 1 40); do
+        local line
+        line="$(awk -v id="$id" -v state="$state" -v kind="$kind" '
+            $1 == "CHATARIUM_QA_ATTENTION" && (id == "" || $2 == id) &&
+            $3 == state && $4 == kind { result = $2 " " $5 " " $6 }
+            END { print result }
+        ' "$log")"
+        if [[ -n "$line" ]]; then
+            printf '%s\n' "$line"
+            return 0
+        fi
+        sleep 0.15
+    done
+    echo "missing attention widget: $id $state $kind" >&2
+    return 1
+}
+
+attention_click() {
+    local id x y
+    read -r id x y <<< "$(attention_trace "$@")"
+    test -n "$id" && test -n "$x" && test -n "$y"
+    xdotool mousemove --window "$window" "$x" "$y" click 1
+}
+
+# Read the atomic catalog by schema, not by assuming a private filename.
+# Require every other conversation to remain unlabelled.
+attention_catalog() {
+    python3 - "$OUT/data" "$1" "$2" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+root, owner, expected = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+matches = []
+for path in root.glob("*.json"):
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        continue
+    if isinstance(data, dict) and data.get("schema") == "chatarium-local-conversation-catalog":
+        matches.append(data)
+if len(matches) != 1:
+    raise SystemExit(1)
+rows = matches[0]["conversations"]
+target = [row for row in rows if row["id"] == owner]
+expected = None if expected == "none" else expected
+if len(target) != 1 or target[0].get("attention") != expected:
+    raise SystemExit(1)
+if any(row.get("attention") is not None for row in rows if row["id"] != owner):
+    raise SystemExit(1)
+PY
+}
+
+wait_attention_catalog() {
+    for _ in $(seq 1 40); do
+        if attention_catalog "$@"; then return 0; fi
+        sleep 0.15
+    done
+    echo "attention catalog did not reach expected isolated state: $*" >&2
+    return 1
+}
+
+read -r attention_owner _ _ <<< "$(attention_trace "$LOG" "" None combo)"
+test -n "$attention_owner"
+attention_click "$LOG" "$attention_owner" None combo
+attention_click "$LOG" "$attention_owner" None input
+wait_attention_catalog "$attention_owner" input
+attention_click "$LOG" "$attention_owner" 'Some(Input)' combo
+attention_click "$LOG" "$attention_owner" 'Some(Input)' qa
+wait_attention_catalog "$attention_owner" qa
+attention_trace "$LOG" "$attention_owner" 'Some(Qa)' combo >/dev/null
+import -window "$window" "$OUT/production-attention-qa.png"
+
 xdotool mousemove --window "$window" 210 87 click 1
 sleep 0.7
 import -window "$window" "$OUT/production-chats-returned.png"
@@ -289,6 +368,7 @@ env -i \
     LIBGL_ALWAYS_SOFTWARE=1 \
     CHATARIUM_DATA_DIR="$OUT/data" \
     CHATARIUM_QA_SHORTCUT_TRACE=1 \
+    CHATARIUM_QA_SESSION_TRACE=1 \
     "$ROOT/target/debug/chatarium-desktop" >"$OUT/production-restarted.log" 2>&1 &
 app_pid=$!
 window=""
@@ -459,4 +539,22 @@ if (( sidebar_restored > sidebar_expanded - 35 )); then
     exit 1
 fi
 echo "CHATARIUM_SIDEBAR_DRAG_BOTH_DIRECTIONS PASS before=$sidebar_before expanded=$sidebar_expanded restored=$sidebar_restored"
+
+# A different process must load the previous label, with the second chat
+# untouched. Use a wide window and the real Overview navigation.
+wait_attention_catalog "$attention_owner" qa
+xdotool windowsize "$window" 1180 760
+sleep 0.6
+xdotool mousemove --window "$window" 75 87 click 1
+sleep 0.7
+RESTART_LOG="$OUT/production-restarted.log"
+attention_trace "$RESTART_LOG" "$attention_owner" 'Some(Qa)' combo >/dev/null
+import -window "$window" "$OUT/production-attention-restarted.png"
+attention_click "$RESTART_LOG" "$attention_owner" 'Some(Qa)' combo
+attention_click "$RESTART_LOG" "$attention_owner" 'Some(Qa)' clear
+wait_attention_catalog "$attention_owner" none
+attention_trace "$RESTART_LOG" "$attention_owner" None combo >/dev/null
+import -window "$window" "$OUT/production-attention-cleared.png"
+python3 tools/qa-native-reader/check_replay.py verify "$JOURNAL" "$OUT/production-before-restart.json" "$MARKER" "$SECOND_MARKER"
+echo "CHATARIUM_QA_ATTENTION_EDIT_RESTART_CLEAR PASS"
 

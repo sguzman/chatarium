@@ -339,6 +339,8 @@ impl ChatariumApp {
         // The expensive title and transcript scan runs in the independent
         // overview worker. This frame only joins cached summaries with live
         // lifecycle and catalog metadata.
+        let qa_trace = std::env::var_os("CHATARIUM_QA_SESSION_TRACE").is_some();
+        let join_started = qa_trace.then(std::time::Instant::now);
         let mut rows = native_rows
             .iter()
             .filter_map(|native_row| {
@@ -458,6 +460,14 @@ impl ChatariumApp {
             .iter()
             .filter(|row| row.signal == SessionSignal::Ready)
             .count();
+
+        if let Some(started) = join_started {
+            eprintln!(
+                "CHATARIUM_QA_OVERVIEW_JOIN rows={} micros={}",
+                rows.len(),
+                started.elapsed().as_micros()
+            );
+        }
 
         egui::CentralPanel::default()
             .frame(
@@ -723,25 +733,33 @@ impl ChatariumApp {
                                 use local_conversations::SessionAttention;
 
                                 let mut attention = row.attention;
-                                egui::ComboBox::from_id_salt(("session-attention", row.id.to_string()))
+                                let combo = egui::ComboBox::from_id_salt(("session-attention", row.id.to_string()))
                                     .selected_text(match attention {
                                         None => "No human attention label",
                                         Some(SessionAttention::Input) => "Human input required",
                                         Some(SessionAttention::Qa) => "Human QA required",
                                     })
                                     .show_ui(ui, |ui| {
-                                        ui.selectable_value(&mut attention, None, "No label");
-                                        ui.selectable_value(
+                                        let clear = ui.selectable_value(&mut attention, None, "No label");
+                                        let input = ui.selectable_value(
                                             &mut attention,
                                             Some(SessionAttention::Input),
                                             "Human input required",
                                         );
-                                        ui.selectable_value(
+                                        let qa = ui.selectable_value(
                                             &mut attention,
                                             Some(SessionAttention::Qa),
                                             "Human QA required",
                                         );
+                                        if qa_trace {
+                                            trace_attention_widget(ui, &clear, "clear", row);
+                                            trace_attention_widget(ui, &input, "input", row);
+                                            trace_attention_widget(ui, &qa, "qa", row);
+                                        }
                                     });
+                                if qa_trace {
+                                    trace_attention_widget(ui, &combo.response, "combo", row);
+                                }
                                 if attention != row.attention {
                                     let previous = self.local_conversation_catalog.clone();
                                     match self.local_conversation_catalog.set_attention(row.id, attention) {
@@ -759,6 +777,18 @@ impl ChatariumApp {
                         }
                     });
             });
+    }
+}
+
+// Geometry-only instrumentation for the isolated native GUI smoke test.
+// It does not change state, invoke commands, or expose transcript content.
+fn trace_attention_widget(ui: &egui::Ui, response: &egui::Response, kind: &str, row: &SessionRow) {
+    if ui.is_rect_visible(response.rect) {
+        let center = response.rect.center() * ui.ctx().pixels_per_point();
+        eprintln!(
+            "CHATARIUM_QA_ATTENTION {} {:?} {} {:.0} {:.0}",
+            row.id, row.attention, kind, center.x, center.y
+        );
     }
 }
 
