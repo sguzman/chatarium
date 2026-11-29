@@ -446,6 +446,68 @@ mod background_tests {
     }
 
     #[test]
+    fn overview_search_isolated_from_sidebar_and_rejects_stale_rows() {
+        let ctx = egui::Context::default();
+        let index = Arc::new(NativeConversationSearchIndex::build(&[]));
+        let mut catalog = LocalConversationCatalog::default();
+        let alpha = LocalConversationId::new();
+        let beta = LocalConversationId::new();
+        catalog.create(alpha, 1);
+        catalog.rename(alpha, Some("Alpha".to_owned()), 2).unwrap();
+        catalog.create(beta, 3);
+        catalog.rename(beta, Some("Beta".to_owned()), 4).unwrap();
+        let mut entries = catalog.entries();
+
+        let sidebar = wait_for_rows(&ctx, &index, &entries, "alpha");
+        assert_eq!(sidebar.len(), 1);
+        assert_eq!(sidebar[0].title, "Alpha");
+
+        let wait_overview = |entries: &[LocalConversationEntry], query: &str| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                match background_session_rows(&ctx, &index, entries, false, query).unwrap() {
+                    Some(rows) => return rows,
+                    None if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    None => panic!("background overview search did not finish"),
+                }
+            }
+        };
+
+        assert!(
+            background_session_rows(&ctx, &index, &entries, false, "beta")
+                .unwrap()
+                .is_none()
+        );
+        let overview = wait_overview(&entries, "beta");
+        assert_eq!(overview.len(), 1);
+        assert_eq!(entries[overview[0].catalog_index].id, beta);
+        assert!(Arc::ptr_eq(
+            &sidebar,
+            &background_cached_rows(&ctx, &index, &entries, false, "alpha")
+                .unwrap()
+                .unwrap()
+        ));
+
+        entries.reverse();
+        assert!(
+            background_session_rows(&ctx, &index, &entries, false, "beta")
+                .unwrap()
+                .is_none()
+        );
+        let reordered = wait_overview(&entries, "beta");
+        assert_eq!(entries[reordered[0].catalog_index].id, beta);
+
+        assert!(
+            background_session_rows(&ctx, &index, &entries, false, "missing")
+                .unwrap()
+                .is_none()
+        );
+        assert!(wait_overview(&entries, "missing").is_empty());
+    }
+
+    #[test]
     fn background_sidebar_search_never_displays_old_query_or_catalog_rows() {
         let ctx = egui::Context::default();
         let index = Arc::new(NativeConversationSearchIndex::build(&[]));
