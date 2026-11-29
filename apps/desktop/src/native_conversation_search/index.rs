@@ -527,6 +527,56 @@ mod bootstrap_cache_tests {
     use chatarium_store::{EventStore, MemoryEventStore};
 
     #[test]
+    fn native_turn_activity_survives_restart_and_excludes_unowned_events() {
+        use chatarium_core::{AuthoredUserMessage, LocalMessageId, LocalTurnId};
+
+        let owner = LocalConversationId::new();
+        let other = LocalConversationId::new();
+        let turn = LocalTurnId::new();
+        let mut journal = MemoryEventStore::default();
+        let message = AuthoredUserMessage::new(owner, turn, LocalMessageId::new(), "test");
+        chatarium_store::authored::commit_user_message(&mut journal, &message).unwrap();
+        let mut events = journal.events().to_vec();
+        events[0].at_unix_ms = 100;
+        let ctx = egui::Context::default();
+        let first = cached_index(&ctx, &events);
+        assert_eq!(first.last_turn_activity_ms(owner), Some(100));
+        assert_eq!(first.last_turn_activity_ms(other), None);
+
+        events.push(EventEnvelope {
+            sequence: events.last().unwrap().sequence + 1,
+            at_unix_ms: 200,
+            scope: Some(local_turn_scope(turn)),
+            kind: EventKind::TransportInterrupted,
+            payload: crate::remote_turn_payload(
+                turn,
+                &turn.to_string(),
+                None,
+                None,
+                Some("synthetic interruption"),
+            ),
+        });
+        let current = cached_index(&ctx, &events);
+        assert_eq!(current.last_turn_activity_ms(owner), Some(200));
+        assert_eq!(current.messages(owner).len(), 1);
+        assert_eq!(
+            NativeConversationSearchIndex::build(&events).last_turn_activity_ms(owner),
+            Some(200)
+        );
+
+        events.push(EventEnvelope {
+            sequence: events.last().unwrap().sequence + 1,
+            at_unix_ms: 300,
+            scope: Some(local_turn_scope(LocalTurnId::new())),
+            kind: EventKind::RemoteFailureObserved,
+            payload: "unowned".to_owned(),
+        });
+        let current = cached_index(&ctx, &events);
+        assert_eq!(current.last_turn_activity_ms(owner), Some(200));
+        assert_eq!(current.last_turn_activity_ms(other), None);
+    }
+
+    #[test]
     fn prebuilt_background_index_is_used_without_first_frame_rebuild() {
         let mut journal = MemoryEventStore::default();
         journal
