@@ -28,7 +28,7 @@ impl ChatariumApp {
                     .max_height((ctx.content_rect().height() * 0.42).clamp(180.0, 450.0))
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        egui::CollapsingHeader::new("Advanced · context, MCP tools and inference")
+                        egui::CollapsingHeader::new("Advanced controls")
                             .id_salt(("inference-controls", self.local_conversation_id))
                             .default_open(false)
                             .show(ui, |ui| {

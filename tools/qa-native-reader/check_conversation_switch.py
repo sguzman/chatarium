@@ -24,7 +24,7 @@ def assess(before, after):
     # message independently, excluding the status bar, composer and cursor.
     right = width - 20
     header = (480, 5, right, 65)
-    bubble = (480, 88, right, min(230, height))
+    bubble = (460, 225, right, min(380, height))
     title_count = changed_pixels(before, after, header)
     body_count = changed_pixels(before, after, bubble)
     return (title_count >= 100 and body_count >= 80, title_count, body_count)
@@ -41,7 +41,7 @@ def self_test():
     ]:
         draw = ImageDraw.Draw(image)
         draw.text((485, 15), title, fill=(240, 240, 240))
-        draw.text((650, 115), message, fill=(230, 230, 230))
+        draw.text((462, 253), message, fill=(230, 230, 230))
     matched, header, body = assess(first, second)
     assert matched, (header, body)
     matched, header, body = assess(first, first)

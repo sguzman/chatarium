@@ -14,7 +14,7 @@ impl ChatariumApp {
     ) {
         egui::TopBottomPanel::top("conversation_header")
             .resizable(false)
-            .exact_height(132.0)
+            .exact_height(148.0)
             .frame(
                 egui::Frame::default()
                     .fill(theme::surface())

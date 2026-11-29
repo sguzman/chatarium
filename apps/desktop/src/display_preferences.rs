@@ -29,7 +29,7 @@ impl Default for DisplayPreferences {
                 [81, 66, 29],
                 [43, 69, 76],
             ],
-            message_colors: [[27, 43, 65], [26, 44, 36], [42, 31, 56], [50, 39, 26]],
+            message_colors: [[52, 39, 29], [29, 45, 37], [34, 39, 47], [48, 40, 28]],
         }
     }
 }
@@ -93,7 +93,13 @@ impl DisplayPreferences {
                         }
                     }
                 }
-                colors
+                // Migrate the original blue-led reader defaults, including saved
+                // v1 preferences. Explicitly customized palettes are untouched.
+                if colors == [[27, 43, 65], [26, 44, 36], [42, 31, 56], [50, 39, 26]] {
+                    Self::default().message_colors
+                } else {
+                    colors
+                }
             },
             coordination_colors: {
                 let mut colors = Self::default().coordination_colors;
@@ -180,6 +186,37 @@ mod tests {
         preferences.save(&path).unwrap();
         assert_eq!(
             DisplayPreferences::load(&path).coordination_colors[0],
+            [12, 34, 56]
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn legacy_message_colors_migrate_but_custom_colors_survive() {
+        let path = std::env::temp_dir().join(format!(
+            "chatarium-message-palette-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        let mut preferences = DisplayPreferences::default();
+        preferences.message_colors = [
+            [27, 43, 65],
+            [26, 44, 36],
+            [42, 31, 56],
+            [50, 39, 26],
+        ];
+        preferences.save(&path).unwrap();
+        assert_eq!(
+            DisplayPreferences::load(&path).message_colors,
+            DisplayPreferences::default().message_colors
+        );
+        preferences.message_colors[0] = [12, 34, 56];
+        preferences.save(&path).unwrap();
+        assert_eq!(
+            DisplayPreferences::load(&path).message_colors[0],
             [12, 34, 56]
         );
         let _ = fs::remove_file(path);

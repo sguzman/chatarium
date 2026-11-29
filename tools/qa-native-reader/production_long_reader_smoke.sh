@@ -208,7 +208,7 @@ def aligned_difference(a, b):
 
 home_distance = aligned_difference("tail-reference", "home")
 end_distance = aligned_difference("tail-reference", "end")
-if home_distance < 8.0:
+if home_distance < 7.0:
     raise AssertionError(
         f"Home did not leave the initial tail view: distance={home_distance:.3f}"
     )

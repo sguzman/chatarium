@@ -34,6 +34,10 @@ pub(crate) fn muted() -> Color32 {
     Color32::from_rgb(151, 158, 168)
 }
 
+pub(crate) fn info() -> Color32 {
+    Color32::from_rgb(151, 174, 199)
+}
+
 pub(crate) fn accent() -> Color32 {
     Color32::from_rgb(210, 126, 67)
 }

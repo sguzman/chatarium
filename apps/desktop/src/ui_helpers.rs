@@ -391,37 +391,28 @@ pub(crate) fn transcript_bubble(
         .clamp(200.0, 950.0)
         .min((available_width - 47.0).max(1.0));
 
+    let (outline_color, label_color) = match message.role {
+        DisplayRole::User => (crate::ui::theme::accent(), crate::ui::theme::accent_bright()),
+        DisplayRole::Assistant => (crate::ui::theme::success(), crate::ui::theme::success()),
+        DisplayRole::Mcp => (crate::ui::theme::info(), crate::ui::theme::info()),
+        DisplayRole::Activity => (crate::ui::theme::warning(), crate::ui::theme::warning()),
+    };
+
     egui::Frame::default()
         .fill(fill)
-        .stroke(egui::Stroke::new(
-            1.3_f32,
-            if label == "You" {
-                egui::Color32::from_rgb(66, 139, 228)
-            } else if label == "Agent" {
-                egui::Color32::from_rgb(65, 166, 108)
-            } else if label == "Transport trace" {
-                egui::Color32::from_rgb(213, 154, 73)
-            } else {
-                egui::Color32::from_rgb(155, 109, 215)
-            },
-        ))
+        .stroke(egui::Stroke::new(1.3_f32, outline_color))
         .corner_radius(egui::CornerRadius::same(12))
         .inner_margin(egui::Margin::symmetric(22, 13))
         .show(ui, |ui| {
             ui.set_width(content_width);
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(label).size(10.0).strong().color(
-                        if label == "You" {
-                            egui::Color32::from_rgb(147, 191, 238)
-                        } else if label == "Agent" {
-                            egui::Color32::from_rgb(163, 221, 178)
-                        } else if label == "Transport trace" {
-                            egui::Color32::from_rgb(239, 199, 133)
-                        } else {
-                            egui::Color32::from_rgb(203, 166, 247)
-                        },
-                    ));
+                    ui.label(
+                        egui::RichText::new(label)
+                            .size(10.0)
+                            .strong()
+                            .color(label_color),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("Copy").clicked() {
                             ctx.copy_text(offline_reader::copy_payload(&message.text));
@@ -439,12 +430,12 @@ pub(crate) fn transcript_bubble(
                         ui.label(
                             egui::RichText::new(summary.trim())
                                 .size(11.0)
-                                .color(egui::Color32::from_rgb(231, 202, 159)),
+                                .color(crate::ui::theme::warning()),
                         );
                         ui.label(
                             egui::RichText::new("Bridge timing only · not model thinking")
                                 .size(10.0)
-                                .color(egui::Color32::from_rgb(178, 161, 139)),
+                                .color(crate::ui::theme::muted()),
                         );
                     }
                     egui::CollapsingHeader::new(if activity {
@@ -481,7 +472,7 @@ pub(crate) fn transcript_bubble(
                         // inline backticks, exactly as they were authored.
                         ui.label(
                             egui::RichText::new(&message.text)
-                                .color(egui::Color32::from_rgb(232, 234, 239)),
+                                .color(crate::ui::theme::text()),
                         );
                     }
                 }
@@ -498,7 +489,7 @@ pub(crate) fn transcript_bubble(
                 ui.label(
                     egui::RichText::new(metadata)
                         .size(10.0)
-                        .color(egui::Color32::from_rgb(116, 121, 133)),
+                        .color(crate::ui::theme::muted()),
                 );
             });
         })
