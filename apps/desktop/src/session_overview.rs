@@ -3,8 +3,19 @@
 //! All audit replay and cross-domain joins execute on the persistence worker.
 //! The UI receives a snapshot; it never invents session or worker state.
 
-use super::*;
-use std::collections::{BTreeMap, BTreeSet};
+use super::{
+    ChatContainerId, ContinuationLease, ContinuationLeaseId, EventEnvelope, LocalConversationId,
+    RouteClass, RouteEndpointId, RouteGateState, RouteId, RoutePolicy, RouteRequest,
+    SessionEndpointBinding, SessionId, SessionLifecyclePhase, WorkerAction, WorkerGoalId, WorkerId,
+    WorkerPhase, WorkerSessionBinding, record_chat_container_created,
+    record_continuation_lease_created, record_local_conversation_chat_container_bound,
+    record_local_conversation_worker_bound, record_local_session_registered, record_route_proposed,
+    record_session_endpoint_bound, record_worker_goal_assigned, record_worker_session_bound,
+    record_worker_transition, replay_continuation_audit, replay_local_conversation_topologies,
+    replay_local_conversation_worker_bindings, replay_routing_audit, replay_session_audit,
+    replay_supervision_audit, replay_worker_audit,
+};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionOverviewStatus {
@@ -47,7 +58,7 @@ impl SessionOverviewStatus {
             Self::Idle => "Open chat",
             Self::Running => "Monitor",
             Self::Waiting => "Start manually",
-            Self::Ready => "Review response",
+            Self::Ready => "Write next message",
             Self::NeedsInput => "Provide input",
             Self::NeedsQa => "Review approval",
             Self::Blocked => "Resolve blocker",
@@ -102,6 +113,7 @@ pub(crate) struct SessionOverviewProjection {
     pub(crate) unattributed_pending_approvals: usize,
 }
 
+#[allow(clippy::too_many_lines)] // Keep this deterministic journal-to-row projection as one reviewable boundary.
 pub(crate) fn project(
     events: &[EventEnvelope],
     catalog: &crate::local_conversations::LocalConversationCatalog,
@@ -237,7 +249,9 @@ pub(crate) fn project(
             Some(WorkerPhase::Blocked) => SessionOverviewStatus::Blocked,
             Some(WorkerPhase::NeedsInput) => SessionOverviewStatus::NeedsInput,
             Some(WorkerPhase::Completed) => SessionOverviewStatus::Completed,
-            Some(WorkerPhase::Working) if approvals > 0 => SessionOverviewStatus::NeedsQa,
+            Some(WorkerPhase::Working) | None if approvals > 0 => {
+                SessionOverviewStatus::NeedsQa
+            }
             Some(WorkerPhase::Working) => SessionOverviewStatus::Running,
             Some(WorkerPhase::Ready | WorkerPhase::Unassigned) if approvals > 0 => {
                 SessionOverviewStatus::NeedsQa
@@ -258,7 +272,6 @@ pub(crate) fn project(
                 SessionOverviewStatus::Aging
             }
             Some(WorkerPhase::Ready | WorkerPhase::Unassigned) => SessionOverviewStatus::Waiting,
-            None if approvals > 0 => SessionOverviewStatus::NeedsQa,
             None if session_phase == Some(SessionLifecyclePhase::Saturated) => {
                 SessionOverviewStatus::Saturated
             }
@@ -267,6 +280,9 @@ pub(crate) fn project(
             }
             None if session_phase == Some(SessionLifecyclePhase::Aging) => {
                 SessionOverviewStatus::Aging
+            }
+            None if session_phase == Some(SessionLifecyclePhase::Healthy) => {
+                SessionOverviewStatus::Ready
             }
             None => SessionOverviewStatus::Idle,
         };
@@ -431,6 +447,30 @@ mod tests {
         assert!(row.last_activity_unix_ms.is_some());
         assert_eq!(projection.pending_approvals_total, 1);
         assert_eq!(projection.unattributed_pending_approvals, 0);
+    }
+
+    #[test]
+    fn healthy_session_without_worker_is_ready_for_the_next_message() {
+        let mut store = MemoryEventStore::default();
+        let conversation = LocalConversationId::new();
+        let session = SessionId::new(91);
+        let container = ChatContainerId::new(92);
+
+        record_local_session_registered(&mut store, session).unwrap();
+        record_chat_container_created(&mut store, container, session).unwrap();
+        record_local_conversation_chat_container_bound(&mut store, conversation, container)
+            .unwrap();
+
+        let mut catalog = crate::local_conversations::LocalConversationCatalog::default();
+        catalog.create(conversation, 1);
+
+        let projection = project(store.events(), &catalog).unwrap();
+        let row = projection.rows.first().unwrap();
+        assert_eq!(row.session_phase, Some(SessionLifecyclePhase::Healthy));
+        assert_eq!(row.status, SessionOverviewStatus::Ready);
+        assert_eq!(row.status.next_action(), "Write next message");
+        assert_eq!(row.worker_id, None);
+        assert_eq!(row.goal_id, None);
     }
 
     #[test]

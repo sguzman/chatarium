@@ -773,7 +773,7 @@ impl ChatariumApp {
                                 ui,
                                 "READY",
                                 ready,
-                                "Completed · awaiting input",
+                                "Available for the next message",
                                 theme::info(),
                             );
                             metric_card(
