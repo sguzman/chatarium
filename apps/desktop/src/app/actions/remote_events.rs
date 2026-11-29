@@ -412,10 +412,8 @@ impl ChatariumApp {
                                 .active_remote_turn
                                 .take()
                                 .expect("matched active remote turn");
-                            self.delivery.set(
-                                &target_request_id,
-                                delivery_telemetry::Phase::Cancelled,
-                            );
+                            self.delivery
+                                .set(&target_request_id, delivery_telemetry::Phase::Cancelled);
                             let interrupted = remote_turn_payload(
                                 active.turn_id,
                                 &target_request_id,

@@ -25,9 +25,7 @@ mod reader_background;
 
 #[cfg(test)]
 use cache::{NativeRowsCache, collect_native_search_row};
-pub use cache::{
-    background_cached_rows, background_session_rows, cached_reader_hits, cached_rows,
-};
+pub use cache::{background_cached_rows, background_session_rows, cached_reader_hits, cached_rows};
 pub use index::{NativeConversationSearchIndex, cached_index, prime_prebuilt_index};
 pub use index_background::background_index;
 use matching::find_match_with_position;
