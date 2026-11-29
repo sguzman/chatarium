@@ -930,6 +930,16 @@ pub(crate) struct ActiveRemoteTurn {
 }
 
 impl ActiveRemoteTurn {
+    pub(crate) fn completion_payload(&self, final_text: &str) -> String {
+        remote_turn_payload(
+            self.turn_id,
+            &self.request_id,
+            None,
+            Some(final_text),
+            Some("response.completed observed"),
+        )
+    }
+
     /// Consume a completion only once, without discarding a different active
     /// request when an old, duplicate, or unrelated completion arrives.
     pub(crate) fn take_matching(slot: &mut Option<Self>, request_id: &str) -> Option<Self> {
@@ -1166,7 +1176,10 @@ mod request_correlation_tests {
             original_plan.instructions.as_deref().map(str::trim),
             Some("original instructions")
         );
-        assert_eq!(original_plan.messages[0].content, "original developer context");
+        assert_eq!(
+            original_plan.messages[0].content,
+            "original developer context"
+        );
         assert_eq!(future.model, "changed-model");
         assert_eq!(future.request_patch["fixture"]["option"], "changed");
         assert_eq!(
@@ -1245,5 +1258,94 @@ mod request_correlation_tests {
         assert_eq!(completed.conversation_id, owner);
         assert_eq!(completed.cumulative_text, "partial");
         assert!(ActiveRemoteTurn::take_matching(&mut slot, "request-new").is_none());
+
+        // Reopen a real disposable journal rather than treating the in-memory
+        // bridge completion as evidence of durable completion.
+        use crate::delivery_telemetry::Phase;
+        use chatarium_store::JsonlEventStore;
+        use chatarium_store::authored::{commit_user_message, local_turn_scope};
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "chatarium-completion-{}-{nonce}.jsonl",
+            std::process::id()
+        ));
+        let foreign = LocalConversationId::new();
+        let foreign_turn = LocalTurnId::new();
+        {
+            let mut store = JsonlEventStore::open(&path).unwrap();
+            for (conversation, turn, request) in [
+                (owner, turn_id, "request-new".to_owned()),
+                (foreign, foreign_turn, foreign_turn.to_string()),
+            ] {
+                let message =
+                    AuthoredUserMessage::new(conversation, turn, LocalMessageId::new(), "fixture");
+                commit_user_message(&mut store, &message).unwrap();
+                store
+                    .append_scoped(
+                        Some(local_turn_scope(turn)),
+                        EventKind::DispatchAttempted,
+                        remote_turn_payload(turn, &request, Some("fixture-model"), None, None),
+                    )
+                    .unwrap();
+            }
+            let scope = local_turn_scope(turn_id);
+            store
+                .append_scoped(
+                    Some(scope.clone()),
+                    EventKind::RemoteAcceptanceObserved,
+                    remote_turn_payload(turn_id, "request-new", None, None, None),
+                )
+                .unwrap();
+            store
+                .append_scoped(
+                    Some(scope.clone()),
+                    EventKind::AssistantStreamStarted,
+                    remote_turn_payload(turn_id, "request-new", None, None, None),
+                )
+                .unwrap();
+            store
+                .append_scoped(
+                    Some(scope),
+                    EventKind::AssistantCompletionObserved,
+                    completed.completion_payload("final reply"),
+                )
+                .unwrap();
+        }
+        {
+            let mut reopened = JsonlEventStore::open(&path).unwrap();
+            let index = native_conversation_search::NativeConversationSearchIndex::build(
+                reopened.events(),
+            );
+            assert_eq!(index.durable_turn_phase(owner), Some(Phase::Complete));
+            assert_eq!(index.durable_turn_phase(foreign), Some(Phase::Unconfirmed));
+            assert_eq!(index.messages(owner).len(), 2);
+            assert_eq!(index.messages(foreign).len(), 1);
+            assert_eq!(
+                crate::app::recovery::recover_interrupted_remote_turns(&mut reopened).unwrap(),
+                1
+            );
+            assert_eq!(
+                crate::app::recovery::recover_interrupted_remote_turns(&mut reopened).unwrap(),
+                0
+            );
+            let index = native_conversation_search::NativeConversationSearchIndex::build(
+                reopened.events(),
+            );
+            assert_eq!(index.durable_turn_phase(owner), Some(Phase::Complete));
+            assert_eq!(index.durable_turn_phase(foreign), Some(Phase::Unconfirmed));
+            assert_eq!(
+                reopened
+                    .events()
+                    .iter()
+                    .filter(|event| event.kind == EventKind::AssistantCompletionObserved)
+                    .count(),
+                1
+            );
+        }
+        std::fs::remove_file(path).unwrap();
     }
 }

@@ -328,13 +328,7 @@ impl ChatariumApp {
                         }
                     }
 
-                    let completed = remote_turn_payload(
-                        active.turn_id,
-                        &request_id,
-                        None,
-                        Some(&final_text),
-                        Some("response.completed observed"),
-                    );
+                    let completed = active.completion_payload(&final_text);
                     let _ = self.queue_turn_event(
                         active.turn_id,
                         EventKind::AssistantCompletionObserved,
