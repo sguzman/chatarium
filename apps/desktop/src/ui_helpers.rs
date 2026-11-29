@@ -392,7 +392,10 @@ pub(crate) fn transcript_bubble(
         .min((available_width - 47.0).max(1.0));
 
     let (outline_color, label_color) = match message.role {
-        DisplayRole::User => (crate::ui::theme::accent(), crate::ui::theme::accent_bright()),
+        DisplayRole::User => (
+            crate::ui::theme::accent(),
+            crate::ui::theme::accent_bright(),
+        ),
         DisplayRole::Assistant => (crate::ui::theme::success(), crate::ui::theme::success()),
         DisplayRole::Mcp => (crate::ui::theme::info(), crate::ui::theme::info()),
         DisplayRole::Activity => (crate::ui::theme::warning(), crate::ui::theme::warning()),
@@ -471,8 +474,7 @@ pub(crate) fn transcript_bubble(
                         // Literal mode must keep Markdown markers, including
                         // inline backticks, exactly as they were authored.
                         ui.label(
-                            egui::RichText::new(&message.text)
-                                .color(crate::ui::theme::text()),
+                            egui::RichText::new(&message.text).color(crate::ui::theme::text()),
                         );
                     }
                 }

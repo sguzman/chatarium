@@ -202,12 +202,7 @@ mod tests {
                 .as_nanos(),
         ));
         let mut preferences = DisplayPreferences::default();
-        preferences.message_colors = [
-            [27, 43, 65],
-            [26, 44, 36],
-            [42, 31, 56],
-            [50, 39, 26],
-        ];
+        preferences.message_colors = [[27, 43, 65], [26, 44, 36], [42, 31, 56], [50, 39, 26]];
         preferences.save(&path).unwrap();
         assert_eq!(
             DisplayPreferences::load(&path).message_colors,
