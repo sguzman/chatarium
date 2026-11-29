@@ -2,9 +2,41 @@
 
 ## Toolchain
 
-Chatarium is Rust-first and Windows-first initially. The repository tracks the stable Rust channel with `rustfmt` and `clippy` components.
+Chatarium is Rust-first and Windows-first initially. The repository pins Rust in [`rust-toolchain.toml`](../rust-toolchain.toml), with `rustfmt` and `clippy` components.
 
 Use normal Cargo dependency resolution. Do not add bootstrap scripts that silently download or execute opaque binaries. If extra Windows tooling becomes necessary, document the dependency and prefer a reproducible Scoop installation path.
+
+## Desktop launch and diagnostics
+
+From the repository root:
+
+```sh
+cargo run -p chatarium-desktop --bin chatarium-desktop
+```
+
+The package also declares `default-run = "chatarium-desktop"`, so the shorter
+`cargo run -p chatarium-desktop` selects the GUI. The optional
+`node tools/run-desktop.mjs` wrapper launches the same binary.
+
+The local workspace can open without authenticated inference. The pinned Sign
+in with ChatGPT DevKit is prepared separately in a background worker. An
+eligible, authorized authenticated setup requires Node.js 22+ and network
+access for initial dependency preparation. On Linux, it also requires a working
+Secret Service implementation and `secret-tool`; missing credential protection
+must fail closed. Chatarium does not install operating-system packages.
+Authenticated execution is currently paused under the
+[native campaign policy](NATIVE_CAMPAIGNS.md). Successful GUI startup is not
+proof of live inference.
+
+Terminal diagnostics are enabled at INFO by default. Set `CHATARIUM_LOG=debug`
+for more detail, `CHATARIUM_LOG=warn` for warnings and errors, or
+`CHATARIUM_LOG=off` to silence logs. Diagnostics are stage-oriented and must
+not expose private conversation bodies, account identifiers, cookies,
+authorization material, or raw browser request headers.
+
+For the deferred live memory acceptance procedure, see
+[OpenViking first live QA](OPENVIKING_FIRST_LIVE_QA.md). Do not run it while
+authenticated testing is paused.
 
 ## Baseline commands
 

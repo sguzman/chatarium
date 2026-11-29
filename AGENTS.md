@@ -92,6 +92,14 @@ Chatarium is a reliability project first and a UI project second.
 - Do not download or execute opaque external payloads as part of build/bootstrap scripts.
 - Keep documentation current when architectural or protocol assumptions change.
 
+## Documentation and README discipline
+
+- `README.md` is a public-facing product landing page, not a progress log or handoff file.
+- Keep it concise: product purpose, stable capabilities, quick start, architecture summary, documentation links, material limitations, and license. Prefer under 500 words; add length only when it improves onboarding.
+- Do not append per-commit summaries, CI run IDs, dates, debug logs, implementation milestones, personal environment details, or temporary blockers to the README. A stable availability caveat is appropriate when it affects use.
+- Put active milestone state and verification evidence in `docs/NATIVE_CAMPAIGNS.md`, operational instructions in `docs/DEVELOPMENT.md`, architectural decisions in focused design documents, and historical incidents in `docs/postmortems/`.
+- Update the README only when its user-facing information changes. Verify linked paths and commands; distinguish implemented functionality from planned work. Use real verified screenshots if added, not mockups presented as the application.
+
 ## Change discipline
 
 A substantial protocol-facing change should answer:
