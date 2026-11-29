@@ -4,7 +4,11 @@
 //! user-editable workspace metadata that cannot be derived from message events: empty conversations,
 //! explicit titles, archive state, ordering timestamps, and the selected local conversation.
 
-use chatarium_core::LocalConversationId;
+use chatarium_core::{EventKind, LocalConversationId};
+use chatarium_store::EventEnvelope;
+use chatarium_store::authored::{
+    DecodedUserMessageCommit, decode_user_message_commit, local_turn_scope,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -172,6 +176,79 @@ impl LocalSuccessionCheckpoint {
         let size = self.objective.len() + self.facts.len() + self.pending.len();
         if size > 16 * 1024 {
             return Err("checkpoint exceeds 16 KiB of UTF-8 text".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Verify the exact boundary against a local journal snapshot. This
+    /// establishes source identity, not the truth of the reviewed text.
+    pub fn validate_provenance(&self, events: &[EventEnvelope]) -> Result<(), String> {
+        self.validate()?;
+        let boundary = events
+            .iter()
+            .find(|event| event.sequence == self.through_sequence)
+            .ok_or("checkpoint journal boundary is absent")?;
+        let scope = boundary.scope.as_deref().ok_or("checkpoint scope missing")?;
+        if !matches!(
+            boundary.kind,
+            EventKind::UserMessageCommitted | EventKind::AssistantCompletionObserved
+        ) {
+            return Err("checkpoint boundary is not a transcript event".to_owned());
+        }
+
+        let mut authored = None;
+        for event in events {
+            if event.scope.as_deref() != Some(scope) {
+                continue;
+            }
+            if let Some(DecodedUserMessageCommit::Typed(message)) =
+                decode_user_message_commit(event)?
+            {
+                if message.conversation_id != self.predecessor
+                    || local_turn_scope(message.turn_id) != scope
+                    || authored.is_some()
+                    || event.sequence > boundary.sequence
+                {
+                    return Err("checkpoint turn ownership is ambiguous or foreign".to_owned());
+                }
+                authored = Some(event.sequence);
+            }
+        }
+        let authored_sequence = authored.ok_or("checkpoint has no typed authored origin")?;
+        if boundary.kind == EventKind::UserMessageCommitted {
+            return if authored_sequence == boundary.sequence {
+                Ok(())
+            } else {
+                Err("checkpoint authored boundary does not match its origin".to_owned())
+            };
+        }
+        let dispatch = events
+            .iter()
+            .rev()
+            .find(|event| {
+                event.sequence > authored_sequence
+                    && event.sequence < boundary.sequence
+                    && event.scope.as_deref() == Some(scope)
+                    && event.kind == EventKind::DispatchAttempted
+            })
+            .ok_or("checkpoint completion has no preceding dispatch")?;
+        let request_id = |event: &EventEnvelope| -> Result<String, String> {
+            let payload: Value = serde_json::from_str(&event.payload)
+                .map_err(|_| "invalid checkpoint observation payload".to_owned())?;
+            if payload["schema"].as_str() != Some("chatarium-responses-turn-observation")
+                || payload["version"].as_u64() != Some(1)
+                || payload["details"]["local_turn_id"].as_str() != scope.strip_prefix("local-turn:")
+            {
+                return Err("checkpoint observation identity mismatch".to_owned());
+            }
+            payload["details"]["request_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(ToOwned::to_owned)
+                .ok_or_else(|| "checkpoint observation request ID missing".to_owned())
+        };
+        if request_id(dispatch)? != request_id(boundary)? {
+            return Err("checkpoint completion does not match latest dispatch".to_owned());
         }
         Ok(())
     }
@@ -511,9 +588,10 @@ impl LocalConversationCatalog {
         &mut self,
         id: LocalConversationId,
         checkpoint: LocalSuccessionCheckpoint,
+        events: &[EventEnvelope],
         now_ms: u64,
     ) -> Result<(), String> {
-        checkpoint.validate()?;
+        checkpoint.validate_provenance(events)?;
         if self.entries.contains_key(&id.to_string()) {
             return Err("successor must have a fresh conversation identity".to_owned());
         }
@@ -926,19 +1004,31 @@ mod tests {
         let mut catalog = LocalConversationCatalog::default();
         catalog.create(predecessor, 1);
         let before = catalog.entry(predecessor).unwrap().clone();
+        use chatarium_core::{AuthoredUserMessage, LocalMessageId, LocalTurnId};
+        use chatarium_store::{EventStore, MemoryEventStore};
+        use chatarium_store::authored::commit_user_message;
+
+        let mut journal = MemoryEventStore::default();
+        let turn = LocalTurnId::new();
+        let message = AuthoredUserMessage::new(predecessor, turn, LocalMessageId::new(), "fixture");
+        let receipt = commit_user_message(&mut journal, &message).unwrap();
         let checkpoint = LocalSuccessionCheckpoint {
             predecessor,
-            through_sequence: 42,
+            through_sequence: receipt.sequence,
             objective: "Reviewed objective".to_owned(),
             facts: "Reviewed facts".to_owned(),
             pending: "Pending work".to_owned(),
         };
         let mut invalid = checkpoint.clone();
         invalid.objective.clear();
-        assert!(catalog.create_successor(successor, invalid, 2).is_err());
+        assert!(
+            catalog
+                .create_successor(successor, invalid, journal.events(), 2)
+                .is_err()
+        );
         assert_eq!(catalog.active(), Some(predecessor));
         catalog
-            .create_successor(successor, checkpoint.clone(), 2)
+            .create_successor(successor, checkpoint.clone(), journal.events(), 2)
             .unwrap();
         assert_eq!(catalog.active(), Some(successor));
         assert_eq!(catalog.entry(predecessor), Some(&before));
@@ -952,7 +1042,7 @@ mod tests {
         );
         assert!(
             catalog
-                .create_successor(successor, checkpoint.clone(), 3)
+                .create_successor(successor, checkpoint.clone(), journal.events(), 3)
                 .is_err()
         );
         catalog.save_atomic(&path).unwrap();
@@ -960,6 +1050,58 @@ mod tests {
         assert_eq!(loaded, catalog);
         assert_eq!(loaded.checkpoint(successor), Some(&checkpoint));
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn checkpoint_provenance_rejects_missing_foreign_and_stale_completion() {
+        use chatarium_core::{AuthoredUserMessage, LocalMessageId, LocalTurnId};
+        use chatarium_store::{EventStore, MemoryEventStore};
+        use chatarium_store::authored::commit_user_message;
+
+        let owner = LocalConversationId::new();
+        let other = LocalConversationId::new();
+        let turn = LocalTurnId::new();
+        let mut journal = MemoryEventStore::default();
+        let message = AuthoredUserMessage::new(owner, turn, LocalMessageId::new(), "fixture");
+        let receipt = commit_user_message(&mut journal, &message).unwrap();
+        let mut checkpoint = LocalSuccessionCheckpoint {
+            predecessor: owner,
+            through_sequence: receipt.sequence,
+            objective: "Reviewed objective".to_owned(),
+            facts: String::new(),
+            pending: String::new(),
+        };
+        assert!(checkpoint.validate_provenance(journal.events()).is_ok());
+        checkpoint.predecessor = other;
+        assert!(checkpoint.validate_provenance(journal.events()).is_err());
+        checkpoint.predecessor = owner;
+        checkpoint.through_sequence = u64::MAX;
+        assert!(checkpoint.validate_provenance(journal.events()).is_err());
+
+        let scope = local_turn_scope(turn);
+        journal
+            .append_scoped(
+                Some(scope.clone()),
+                EventKind::DispatchAttempted,
+                crate::remote_turn_payload(turn, "current", None, None, None),
+            )
+            .unwrap();
+        for (request, valid) in [("stale", false), ("current", true)] {
+            checkpoint.through_sequence = journal
+                .append_scoped(
+                    Some(scope.clone()),
+                    EventKind::AssistantCompletionObserved,
+                    crate::remote_turn_payload(turn, request, None, Some("reply"), None),
+                )
+                .unwrap();
+            assert_eq!(
+                checkpoint.validate_provenance(journal.events()).is_ok(),
+                valid
+            );
+        }
+        let conflicting = AuthoredUserMessage::new(other, turn, LocalMessageId::new(), "foreign");
+        commit_user_message(&mut journal, &conflicting).unwrap();
+        assert!(checkpoint.validate_provenance(journal.events()).is_err());
     }
 
     #[test]
