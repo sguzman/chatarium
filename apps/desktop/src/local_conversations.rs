@@ -128,10 +128,36 @@ pub struct LocalConversationEntry {
     pub updated_at_unix_ms: u64,
 }
 
+/// Explicit user-assigned attention metadata, never a request lifecycle or
+/// permission to dispatch inference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionAttention {
+    Input,
+    Qa,
+}
+
+impl SessionAttention {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Input => "input",
+            Self::Qa => "qa",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "input" => Ok(Self::Input),
+            "qa" => Ok(Self::Qa),
+            _ => Err("unknown local session attention state".to_owned()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LocalConversationCatalog {
     active: Option<LocalConversationId>,
     entries: BTreeMap<String, LocalConversationEntry>,
+    attention: BTreeMap<String, SessionAttention>,
 }
 
 impl LocalConversationCatalog {
@@ -159,6 +185,7 @@ impl LocalConversationCatalog {
             .and_then(Value::as_array)
             .ok_or_else(|| "local conversation catalog items missing".to_owned())?;
         let mut entries = BTreeMap::new();
+        let mut attention = BTreeMap::new();
         for (index, raw) in items.iter().enumerate() {
             let object = raw
                 .as_object()
@@ -169,6 +196,12 @@ impl LocalConversationCatalog {
                 .ok_or_else(|| format!("local conversation item {index} id missing"))?;
             let id = LocalConversationId::from_str(id_text)
                 .map_err(|error| format!("invalid local conversation id: {error}"))?;
+            if let Some(value) = object.get("attention").filter(|value| !value.is_null()) {
+                let label = value
+                    .as_str()
+                    .ok_or("invalid local session attention state")?;
+                attention.insert(id.to_string(), SessionAttention::parse(label)?);
+            }
             let title = object
                 .get("title")
                 .and_then(Value::as_str)
@@ -235,7 +268,11 @@ impl LocalConversationCatalog {
         if active.is_some_and(|id| !entries.contains_key(&id.to_string())) {
             return Err("active local conversation is absent from catalog".to_owned());
         }
-        Ok(Self { active, entries })
+        Ok(Self {
+            active,
+            entries,
+            attention,
+        })
     }
 
     pub fn save_atomic(&self, path: &Path) -> Result<(), String> {
@@ -252,6 +289,7 @@ impl LocalConversationCatalog {
                     "title": entry.title,
                     "color": entry.color,
                     "project_directory": entry.project_directory,
+                    "attention": self.attention(entry.id).map(SessionAttention::as_str),
                     "archived": entry.archived,
                     "created_at_unix_ms": entry.created_at_unix_ms,
                     "updated_at_unix_ms": entry.updated_at_unix_ms,
@@ -477,6 +515,29 @@ impl LocalConversationCatalog {
             self.active = None;
         }
         Ok(())
+    }
+
+    /// This is an observation/annotation only; it never changes execution.
+    pub fn set_attention(
+        &mut self,
+        id: LocalConversationId,
+        value: Option<SessionAttention>,
+    ) -> Result<(), String> {
+        let key = id.to_string();
+        if !self.entries.contains_key(&key) {
+            return Err("local conversation is absent from catalog".to_owned());
+        }
+        if let Some(value) = value {
+            self.attention.insert(key, value);
+        } else {
+            self.attention.remove(&key);
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn attention(&self, id: LocalConversationId) -> Option<SessionAttention> {
+        self.attention.get(&id.to_string()).copied()
     }
 
     #[must_use]
@@ -713,6 +774,42 @@ mod tests {
         assert_eq!(catalog.entries().len(), 2);
         catalog.save_atomic(&path).unwrap();
         assert_eq!(LocalConversationCatalog::load(&path).unwrap(), catalog);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn session_attention_is_explicit_isolated_and_restartable() {
+        let path = temp_path();
+        let first = LocalConversationId::new();
+        let second = LocalConversationId::new();
+        let mut catalog = LocalConversationCatalog::default();
+        catalog.create(first, 1);
+        catalog.create(second, 2);
+        let before = catalog.entries();
+        assert_eq!(catalog.attention(first), None);
+        assert_eq!(catalog.attention(second), None);
+        catalog
+            .set_attention(first, Some(SessionAttention::Input))
+            .unwrap();
+        catalog
+            .set_attention(second, Some(SessionAttention::Qa))
+            .unwrap();
+        assert!(
+            catalog
+                .set_attention(LocalConversationId::new(), Some(SessionAttention::Qa))
+                .is_err()
+        );
+        assert_eq!(catalog.entries(), before);
+        assert_eq!(catalog.active(), Some(second));
+        catalog.save_atomic(&path).unwrap();
+        let mut loaded = LocalConversationCatalog::load(&path).unwrap();
+        assert_eq!(loaded.attention(first), Some(SessionAttention::Input));
+        assert_eq!(loaded.attention(second), Some(SessionAttention::Qa));
+        loaded.set_attention(first, None).unwrap();
+        loaded.save_atomic(&path).unwrap();
+        assert_eq!(LocalConversationCatalog::load(&path).unwrap(), loaded);
+        assert_eq!(loaded.attention(first), None);
+        assert_eq!(loaded.attention(second), Some(SessionAttention::Qa));
         let _ = fs::remove_file(path);
     }
 

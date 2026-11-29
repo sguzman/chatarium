@@ -133,6 +133,7 @@ struct SessionRow {
     overview: Option<crate::session_overview::SessionOverviewRow>,
     accent: egui::Color32,
     signal: SessionSignal,
+    attention: Option<local_conversations::SessionAttention>,
     current: bool,
 }
 
@@ -673,20 +674,22 @@ impl ChatariumApp {
                 } else {
                     native_row.title.clone()
                 };
-                let next_action = if signal.is_in_flight() || signal.needs_attention() {
-                    signal.next_action()
-                } else if overview.is_some_and(|row| row.status.needs_attention()) {
-                    overview
+                let attention = self.local_conversation_catalog.attention(entry.id);
+                let next_action = match attention {
+                    Some(local_conversations::SessionAttention::Input) => "Provide human input",
+                    Some(local_conversations::SessionAttention::Qa) => "Perform human QA",
+                    None if signal.is_in_flight() || signal.needs_attention() => signal.next_action(),
+                    None if overview.is_some_and(|row| row.status.needs_attention()) => overview
                         .map(|row| row.status.next_action())
-                        .unwrap_or_else(|| signal.next_action())
-                } else if overview.map_or(true, |row| row.worker_id.is_none())
-                    && signal != SessionSignal::Idle
-                {
-                    signal.next_action()
-                } else {
-                    overview
+                        .unwrap_or_else(|| signal.next_action()),
+                    None if overview.map_or(true, |row| row.worker_id.is_none())
+                        && signal != SessionSignal::Idle =>
+                    {
+                        signal.next_action()
+                    }
+                    None => overview
                         .map(|row| row.status.next_action())
-                        .unwrap_or_else(|| signal.next_action())
+                        .unwrap_or_else(|| signal.next_action()),
                 };
                 let identity_summary = session_identity_summary(entry.id, overview);
                 let continuation_summary = continuation_summary(overview);
@@ -709,6 +712,7 @@ impl ChatariumApp {
                     overview: overview.cloned(),
                     accent: egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
                     signal,
+                    attention,
                     current,
                 })
             })
@@ -732,6 +736,7 @@ impl ChatariumApp {
                         .overview
                         .as_ref()
                         .is_some_and(|row| row.status.needs_attention())
+                    || row.attention.is_some()
             })
             .count();
         let ready = rows
@@ -986,6 +991,19 @@ impl ChatariumApp {
                                                         .color(theme::info()),
                                                 );
                                             }
+                                            if let Some(attention) = row.attention {
+                                                ui.colored_label(
+                                                    theme::warning(),
+                                                    match attention {
+                                                        local_conversations::SessionAttention::Input => {
+                                                            "Human input required"
+                                                        }
+                                                        local_conversations::SessionAttention::Qa => {
+                                                            "Human QA required"
+                                                        }
+                                                    },
+                                                );
+                                            }
                                             ui.add_space(4.0);
                                             ui.add(
                                                 egui::Label::new(
@@ -1110,6 +1128,42 @@ impl ChatariumApp {
                                         });
                                     });
                                 });
+                            ui.horizontal_wrapped(|ui| {
+                                use local_conversations::SessionAttention;
+
+                                let mut attention = row.attention;
+                                egui::ComboBox::from_id_salt(("session-attention", row.id.to_string()))
+                                    .selected_text(match attention {
+                                        None => "No human attention label",
+                                        Some(SessionAttention::Input) => "Human input required",
+                                        Some(SessionAttention::Qa) => "Human QA required",
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut attention, None, "No label");
+                                        ui.selectable_value(
+                                            &mut attention,
+                                            Some(SessionAttention::Input),
+                                            "Human input required",
+                                        );
+                                        ui.selectable_value(
+                                            &mut attention,
+                                            Some(SessionAttention::Qa),
+                                            "Human QA required",
+                                        );
+                                    });
+                                if attention != row.attention {
+                                    let previous = self.local_conversation_catalog.clone();
+                                    match self.local_conversation_catalog.set_attention(row.id, attention) {
+                                        Ok(()) => {
+                                            if !self.persist_local_conversation_catalog() {
+                                                self.local_conversation_catalog = previous;
+                                            }
+                                        }
+                                        Err(error) => self.status = error,
+                                    }
+                                    ctx.request_repaint();
+                                }
+                            });
                             ui.add_space(9.0);
                         }
                     });
