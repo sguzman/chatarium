@@ -44,9 +44,10 @@ impl ChatariumApp {
             .as_ref()
             .map(|active| active.request_id.clone())
             .ok_or_else(|| "no active ChatGPT response to stop".to_owned())?;
-        self.remote.send(siwc_bridge::BridgeCommand::CancelResponse {
-            target_request_id: request_id.clone(),
-        })?;
+        self.remote
+            .send(siwc_bridge::BridgeCommand::CancelResponse {
+                target_request_id: request_id.clone(),
+            })?;
         if let Some(active) = self
             .active_remote_turn
             .as_mut()

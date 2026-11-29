@@ -64,11 +64,7 @@ impl SessionOverviewStatus {
     pub(crate) const fn needs_attention(self) -> bool {
         matches!(
             self,
-            Self::NeedsInput
-                | Self::NeedsQa
-                | Self::Blocked
-                | Self::Error
-                | Self::Saturated
+            Self::NeedsInput | Self::NeedsQa | Self::Blocked | Self::Error | Self::Saturated
         )
     }
 }
@@ -139,9 +135,10 @@ pub(crate) fn project(
     let session_by_endpoint = session_records
         .iter()
         .filter_map(|record| {
-            record.endpoint_binding.as_ref().map(|binding| {
-                (binding.endpoint_id(), binding.session_id())
-            })
+            record
+                .endpoint_binding
+                .as_ref()
+                .map(|binding| (binding.endpoint_id(), binding.session_id()))
         })
         .collect::<BTreeMap<_, _>>();
     let conversation_by_session = topologies
@@ -230,7 +227,10 @@ pub(crate) fn project(
         let goal_id = worker.and_then(|record| record.lifecycle.goal_id());
         let session_id = topology.map(|record| record.current_session_id);
         let session_phase = topology.map(|record| record.current_session_phase);
-        let approvals = pending_approvals.get(&entry.id).copied().unwrap_or_default();
+        let approvals = pending_approvals
+            .get(&entry.id)
+            .copied()
+            .unwrap_or_default();
 
         let status = match worker_phase {
             Some(WorkerPhase::Failed) => SessionOverviewStatus::Error,
@@ -277,7 +277,9 @@ pub(crate) fn project(
             last_sequence = Some(last_sequence.unwrap_or_default().max(worker.last_sequence));
         }
         if let Some(session_id) = session_id
-            && let Some(session) = session_records.iter().find(|record| record.session_id == session_id)
+            && let Some(session) = session_records
+                .iter()
+                .find(|record| record.session_id == session_id)
         {
             last_sequence = Some(last_sequence.unwrap_or_default().max(session.last_sequence));
         }
@@ -345,14 +347,19 @@ pub(crate) fn project(
             .last_activity_unix_ms
             .cmp(&left.last_activity_unix_ms)
             .then_with(|| left.title.cmp(&right.title))
-            .then_with(|| left.conversation_id.to_string().cmp(&right.conversation_id.to_string()))
+            .then_with(|| {
+                left.conversation_id
+                    .to_string()
+                    .cmp(&right.conversation_id.to_string())
+            })
     });
 
     Ok(SessionOverviewProjection {
         watermark: events.last().map(|event| event.sequence),
         rows,
         pending_approvals_total,
-        unattributed_pending_approvals: pending_approvals_total.saturating_sub(attributed_approvals),
+        unattributed_pending_approvals: pending_approvals_total
+            .saturating_sub(attributed_approvals),
     })
 }
 
@@ -373,16 +380,14 @@ mod tests {
         let lease_id = ContinuationLeaseId::new(61);
 
         record_local_session_registered(&mut store, session).unwrap();
-        record_session_endpoint_bound(
-            &mut store,
-            SessionEndpointBinding::new(session, endpoint),
-        )
-        .unwrap();
+        record_session_endpoint_bound(&mut store, SessionEndpointBinding::new(session, endpoint))
+            .unwrap();
         record_chat_container_created(&mut store, container, session).unwrap();
         record_local_conversation_chat_container_bound(&mut store, conversation, container)
             .unwrap();
         record_local_conversation_worker_bound(&mut store, conversation, worker).unwrap();
-        record_worker_session_bound(&mut store, WorkerSessionBinding::new(worker, session)).unwrap();
+        record_worker_session_bound(&mut store, WorkerSessionBinding::new(worker, session))
+            .unwrap();
         record_worker_goal_assigned(&mut store, worker, goal).unwrap();
         record_worker_transition(&mut store, worker, goal, WorkerAction::StartOrResume).unwrap();
         record_continuation_lease_created(

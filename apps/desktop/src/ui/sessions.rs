@@ -104,7 +104,9 @@ impl SessionSignal {
         match self {
             Self::Idle | Self::Ready | Self::Stopped => theme::raised(),
             Self::Saved | Self::Queued | Self::Waiting | Self::RunningTool => theme::info_surface(),
-            Self::Sending | Self::Retrying | Self::Stopping | Self::NeedsReview => theme::warning_surface(),
+            Self::Sending | Self::Retrying | Self::Stopping | Self::NeedsReview => {
+                theme::warning_surface()
+            }
             Self::Responding => theme::success_surface(),
             Self::Failed | Self::Unconfirmed => theme::danger_surface(),
         }
@@ -735,8 +737,14 @@ mod tests {
         assert!(SessionSignal::NeedsReview.needs_attention());
         assert!(SessionSignal::Stopping.is_in_flight());
         assert!(!SessionSignal::Stopped.is_in_flight());
-        assert_eq!(SessionSignal::Stopped.next_action(), "Review partial output or send again");
-        assert_eq!(SessionSignal::RunningTool.next_action(), "Wait for tool result");
+        assert_eq!(
+            SessionSignal::Stopped.next_action(),
+            "Review partial output or send again"
+        );
+        assert_eq!(
+            SessionSignal::RunningTool.next_action(),
+            "Wait for tool result"
+        );
         assert!(!SessionSignal::Ready.is_in_flight());
     }
 }
