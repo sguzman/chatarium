@@ -1317,9 +1317,8 @@ mod request_correlation_tests {
         }
         {
             let mut reopened = JsonlEventStore::open(&path).unwrap();
-            let index = native_conversation_search::NativeConversationSearchIndex::build(
-                reopened.events(),
-            );
+            let index =
+                native_conversation_search::NativeConversationSearchIndex::build(reopened.events());
             assert_eq!(index.durable_turn_phase(owner), Some(Phase::Complete));
             assert_eq!(index.durable_turn_phase(foreign), Some(Phase::Unconfirmed));
             assert_eq!(index.messages(owner).len(), 2);
@@ -1332,9 +1331,8 @@ mod request_correlation_tests {
                 crate::app::recovery::recover_interrupted_remote_turns(&mut reopened).unwrap(),
                 0
             );
-            let index = native_conversation_search::NativeConversationSearchIndex::build(
-                reopened.events(),
-            );
+            let index =
+                native_conversation_search::NativeConversationSearchIndex::build(reopened.events());
             assert_eq!(index.durable_turn_phase(owner), Some(Phase::Complete));
             assert_eq!(index.durable_turn_phase(foreign), Some(Phase::Unconfirmed));
             assert_eq!(
