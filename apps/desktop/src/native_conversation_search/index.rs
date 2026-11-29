@@ -82,6 +82,37 @@ pub struct NativeConversationSearchIndex {
     // safe to attribute to either one, including after journal appends.
     pub(super) conflicted_scopes: Arc<BTreeSet<String>>,
     event_positions: BTreeMap<LocalConversationId, Arc<Vec<usize>>>,
+    // Last owned native turn observation, including non-message events.
+    last_turn_activity_ms: BTreeMap<LocalConversationId, u64>,
+}
+
+fn changes_turn_activity(kind: EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::UserMessageCommitted
+            | EventKind::DispatchAttempted
+            | EventKind::RemoteAcceptanceObserved
+            | EventKind::AssistantStreamStarted
+            | EventKind::AssistantSnapshotObserved
+            | EventKind::AssistantCompletionObserved
+            | EventKind::RemoteFailureObserved
+            | EventKind::TransportInterrupted
+    )
+}
+
+fn update_turn_activity(
+    activity: &mut BTreeMap<LocalConversationId, u64>,
+    owners: &BTreeMap<String, LocalConversationId>,
+    event: &EventEnvelope,
+) {
+    if !changes_turn_activity(event.kind) {
+        return;
+    }
+    // Only typed authored ownership can admit a turn observation. A
+    // conflicting or unbound scope never assigns activity to another chat.
+    if let Some(owner) = event.scope.as_deref().and_then(|scope| owners.get(scope)) {
+        activity.insert(*owner, event.at_unix_ms);
+    }
 }
 
 impl NativeConversationSearchIndex {
@@ -144,6 +175,10 @@ impl NativeConversationSearchIndex {
             }
         }
 
+        let mut last_turn_activity_ms = BTreeMap::new();
+        for event in events {
+            update_turn_activity(&mut last_turn_activity_ms, &owners, event);
+        }
         let mut messages = BTreeMap::new();
         let mut event_positions = BTreeMap::new();
         for (owner, mut positions) in by_conversation {
@@ -179,6 +214,7 @@ impl NativeConversationSearchIndex {
             owners: Arc::new(owners),
             conflicted_scopes: Arc::new(conflicted_scopes),
             event_positions,
+            last_turn_activity_ms,
         }
     }
 
@@ -233,6 +269,10 @@ impl NativeConversationSearchIndex {
             Arc::make_mut(&mut owners).insert(scope, message.conversation_id);
         }
 
+        let mut last_turn_activity_ms = self.last_turn_activity_ms.clone();
+        for event in &events[first_new_position..] {
+            update_turn_activity(&mut last_turn_activity_ms, &owners, event);
+        }
         let mut positions = self.event_positions.clone();
         let mut touched = BTreeSet::new();
         for (position, event) in events.iter().enumerate().skip(first_new_position) {
@@ -327,7 +367,14 @@ impl NativeConversationSearchIndex {
             owners,
             conflicted_scopes: Arc::clone(&self.conflicted_scopes),
             event_positions: positions,
+            last_turn_activity_ms,
         })
+    }
+
+    /// Timestamp of the most recent owned native turn observation in journal
+    /// order. This excludes unrelated drafts, controller and global events.
+    pub fn last_turn_activity_ms(&self, conversation_id: LocalConversationId) -> Option<u64> {
+        self.last_turn_activity_ms.get(&conversation_id).copied()
     }
 
     pub fn message_projection(
@@ -348,12 +395,12 @@ impl NativeConversationSearchIndex {
         self.revision == JournalRevision::capture(events)
     }
 }
-/// The indexed search corpus only depends on native authored messages and
-/// their matching assistant snapshot/completion observations. Draft writes,
-/// tool events and controller state may advance the append-only journal
-/// without changing any searchable native conversation.
+/// Native message and owned turn-activity changes invalidate the index.
+/// Unrelated draft/controller events can advance the journal without
+/// rebuilding the immutable projection.
 fn changes_native_messages(kind: EventKind) -> bool {
-    crate::mcp_transcript::changes_activity(kind)
+    changes_turn_activity(kind)
+        || crate::mcp_transcript::changes_activity(kind)
         || matches!(
             kind,
             EventKind::SiwcAgentActivityObserved
