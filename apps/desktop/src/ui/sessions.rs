@@ -10,6 +10,7 @@ enum SessionSignal {
     Sending,
     Waiting,
     Responding,
+    RunningTool,
     Retrying,
     Ready,
     Stopping,
@@ -43,6 +44,7 @@ impl SessionSignal {
             Self::Sending => "Sending",
             Self::Waiting => "Waiting for output",
             Self::Responding => "Responding",
+            Self::RunningTool => "Running tool",
             Self::Retrying => "Retry scheduled",
             Self::Ready => "Ready",
             Self::Stopping => "Stopping",
@@ -53,6 +55,22 @@ impl SessionSignal {
         }
     }
 
+    const fn next_action(self) -> &'static str {
+        match self {
+            Self::Idle => "Start a session",
+            Self::Saved | Self::Queued => "Wait for dispatch",
+            Self::Sending | Self::Waiting | Self::Responding | Self::Retrying | Self::Stopping => {
+                "Wait for request outcome"
+            }
+            Self::RunningTool => "Wait for tool result",
+            Self::Ready => "Write the next message",
+            Self::Stopped => "Review partial output or send again",
+            Self::NeedsReview => "Review the tool request",
+            Self::Failed => "Inspect the failure",
+            Self::Unconfirmed => "Verify outcome before retrying",
+        }
+    }
+
     const fn is_in_flight(self) -> bool {
         matches!(
             self,
@@ -60,6 +78,7 @@ impl SessionSignal {
                 | Self::Sending
                 | Self::Waiting
                 | Self::Responding
+                | Self::RunningTool
                 | Self::Retrying
                 | Self::Stopping
         )
@@ -74,6 +93,7 @@ impl SessionSignal {
             Self::Idle => theme::muted(),
             Self::Saved | Self::Queued | Self::Waiting => theme::info(),
             Self::Sending | Self::Retrying | Self::Stopping | Self::NeedsReview => theme::warning(),
+            Self::RunningTool => theme::info(),
             Self::Responding | Self::Ready => theme::success(),
             Self::Stopped => theme::muted(),
             Self::Failed | Self::Unconfirmed => theme::danger(),
@@ -83,7 +103,7 @@ impl SessionSignal {
     fn surface(self) -> egui::Color32 {
         match self {
             Self::Idle | Self::Ready | Self::Stopped => theme::raised(),
-            Self::Saved | Self::Queued | Self::Waiting => theme::info_surface(),
+            Self::Saved | Self::Queued | Self::Waiting | Self::RunningTool => theme::info_surface(),
             Self::Sending | Self::Retrying | Self::Stopping | Self::NeedsReview => theme::warning_surface(),
             Self::Responding => theme::success_surface(),
             Self::Failed | Self::Unconfirmed => theme::danger_surface(),
@@ -99,7 +119,11 @@ struct SessionRow {
     project_path: Option<String>,
     preview: String,
     message_count: usize,
-    updated: String,
+    authored_words: usize,
+    last_message: String,
+    last_message_sort: f64,
+    elapsed: Option<String>,
+    next_action: &'static str,
     accent: egui::Color32,
     signal: SessionSignal,
     current: bool,
@@ -173,21 +197,150 @@ impl ChatariumApp {
         ctx: &egui::Context,
         native_search_index: &Arc<native_conversation_search::NativeConversationSearchIndex>,
     ) {
-        let rows = self
-            .local_conversation_catalog
-            .entries()
-            .into_iter()
-            .filter(|entry| !entry.archived)
-            .map(|entry| {
+        let entries = self.local_conversation_catalog.entries();
+        let search_id = egui::Id::new("chatarium-sessions-overview-search");
+        let mut query = ctx
+            .data_mut(|data| data.get_temp::<String>(search_id))
+            .unwrap_or_default();
+        let mut create_session_requested = false;
+
+        egui::TopBottomPanel::top("chatarium-sessions-overview-header")
+            .frame(
+                egui::Frame::default()
+                    .fill(theme::surface())
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
+                    .inner_margin(egui::Margin::symmetric(28, 16)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("Workspace overview")
+                                .size(25.0)
+                                .strong()
+                                .color(theme::text()),
+                        );
+                        ui.label(
+                            egui::RichText::new(
+                                "Independent local sessions · durable on this device",
+                            )
+                            .size(11.0)
+                            .color(theme::muted()),
+                        );
+                    });
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if ui
+                                .add_enabled(
+                                    !self.local_conversation_busy(),
+                                    egui::Button::new(
+                                        egui::RichText::new("+  New session").strong(),
+                                    )
+                                    .min_size(egui::vec2(142.0, 36.0)),
+                                )
+                                .clicked()
+                            {
+                                create_session_requested = true;
+                            }
+                        },
+                    );
+                });
+                ui.add_space(9.0);
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 58.0).max(100.0);
+                    ui.add_sized(
+                        [width, 34.0],
+                        egui::TextEdit::singleline(&mut query)
+                            .id(search_id)
+                            .hint_text("Search session titles and local messages…"),
+                    );
+                    if !query.is_empty() && ui.button("Clear").clicked() {
+                        query.clear();
+                    }
+                });
+                ui.label(
+                    egui::RichText::new(
+                        "Search covers local titles and transcript text. Last-message time excludes non-message events; token budget is not exposed by current telemetry.",
+                    )
+                    .size(10.0)
+                    .color(theme::muted()),
+                );
+            });
+        ctx.data_mut(|data| data.insert_temp(search_id, query.clone()));
+
+        if create_session_requested {
+            let before = self.local_conversation_id;
+            self.create_local_conversation();
+            if self.local_conversation_id != before {
+                set_overview(ctx, false);
+                ctx.request_repaint();
+            }
+            return;
+        }
+
+        let native_rows = match native_conversation_search::background_session_rows(
+            ctx,
+            native_search_index,
+            &entries,
+            false,
+            &query,
+        ) {
+            Ok(Some(rows)) => rows,
+            Ok(None) => {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(42.0);
+                        ui.spinner();
+                        ui.label("Preparing local session summaries…");
+                    });
+                });
+                return;
+            }
+            Err(error) => {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.label(format!("Session overview unavailable: {error}"));
+                });
+                return;
+            }
+        };
+
+        // The expensive title and transcript scan runs in the independent
+        // overview worker. This frame only joins cached summaries with live
+        // lifecycle and catalog metadata.
+        let mut rows = native_rows
+            .iter()
+            .filter_map(|native_row| {
+                let entry = entries.get(native_row.catalog_index)?;
                 let messages = native_search_index.messages(entry.id);
-                let title = entry
-                    .title
-                    .clone()
-                    .filter(|title| !title.trim().is_empty())
-                    .unwrap_or_else(|| derived_conversation_title(messages));
+                let last_message_timestamp = messages
+                    .last()
+                    .and_then(|message| message.timestamp)
+                    .filter(|timestamp| timestamp.is_finite());
+                let last_message = last_message_timestamp
+                    .and_then(timestamp_display::utc_minute)
+                    .unwrap_or_else(|| {
+                        if messages.is_empty() {
+                            "No messages yet".to_owned()
+                        } else {
+                            "Time unavailable".to_owned()
+                        }
+                    });
+                let last_message_sort = last_message_timestamp
+                    .map(|timestamp| timestamp * 1000.0)
+                    .unwrap_or(entry.updated_at_unix_ms as f64);
                 let conversation_id = entry.id.to_string();
                 let latest = self.delivery.for_conversation(&conversation_id).last();
                 let signal = self.signal_for_session(entry.id, latest);
+                let elapsed = latest
+                    .filter(|attempt| attempt.phase != delivery_telemetry::Phase::Durable)
+                    .map(|attempt| {
+                        if signal.is_in_flight() {
+                            format!("{:.1}s elapsed", attempt.seconds())
+                        } else {
+                            format!("{:.1}s total", attempt.seconds())
+                        }
+                    });
                 let current = self.selected_historical_conversation.is_none()
                     && self.selected_remote_catalog_id.is_none()
                     && self.local_conversation_id == entry.id;
@@ -206,24 +359,26 @@ impl ChatariumApp {
                     .last()
                     .map(|message| excerpt(&message.text, 132))
                     .unwrap_or_else(|| "No messages yet".to_owned());
-                let updated =
-                    timestamp_display::utc_minute(entry.updated_at_unix_ms as f64 / 1000.0)
-                        .unwrap_or_else(|| "Time unavailable".to_owned());
                 let rgb = entry.accent_rgb();
-                SessionRow {
+                Some(SessionRow {
                     id: entry.id,
-                    title,
+                    title: native_row.title.clone(),
                     project,
                     project_path,
                     preview,
-                    message_count: messages.len(),
-                    updated,
+                    message_count: native_row.summary.message_count,
+                    authored_words: native_row.summary.authored_words,
+                    last_message,
+                    last_message_sort,
+                    elapsed,
+                    next_action: signal.next_action(),
                     accent: egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
                     signal,
                     current,
-                }
+                })
             })
             .collect::<Vec<_>>();
+        rows.sort_by(|left, right| right.last_message_sort.total_cmp(&left.last_message_sort));
 
         let in_flight = rows.iter().filter(|row| row.signal.is_in_flight()).count();
         let attention = rows
@@ -239,75 +394,33 @@ impl ChatariumApp {
             .frame(
                 egui::Frame::default()
                     .fill(theme::canvas())
-                    .inner_margin(egui::Margin::symmetric(28, 24)),
+                    .inner_margin(egui::Margin::symmetric(28, 20)),
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.label(
-                                    egui::RichText::new("Workspace overview")
-                                        .size(27.0)
-                                        .strong()
-                                        .color(theme::text()),
-                                );
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Independent local sessions · durable on this device",
-                                    )
-                                    .size(12.0)
-                                    .color(theme::muted()),
-                                );
-                            });
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                egui::RichText::new("+  New session").strong(),
-                                            )
-                                            .min_size(egui::vec2(142.0, 38.0)),
-                                        )
-                                        .clicked()
-                                    {
-                                        let before = self.local_conversation_id;
-                                        self.create_local_conversation();
-                                        if self.local_conversation_id != before {
-                                            set_overview(ctx, false);
-                                            ctx.request_repaint();
-                                        }
-                                    }
-                                },
-                            );
-                        });
-
-                        ui.add_space(8.0);
-                        ui.label(
-                            egui::RichText::new(
-                                "Live status reflects observed delivery events. Remote inference is serialized; multiple local sessions do not imply parallel model requests.",
-                            )
-                            .size(11.0)
-                            .color(theme::muted()),
-                        );
-                        ui.add_space(22.0);
-
                         ui.horizontal_wrapped(|ui| {
                             metric_card(
                                 ui,
                                 "LOCAL SESSIONS",
                                 rows.len(),
-                                "Unarchived conversations",
+                                "Matching unarchived chats",
                                 theme::text(),
                             );
                             metric_card(
                                 ui,
                                 "IN FLIGHT",
                                 in_flight,
-                                "Queued or generating",
+                                "Queued, generating or running tools",
                                 theme::success(),
+                            );
+                            metric_card(
+                                ui,
+                                "READY",
+                                ready,
+                                "Completed · awaiting input",
+                                theme::info(),
                             );
                             metric_card(
                                 ui,
@@ -331,12 +444,9 @@ impl ChatariumApp {
                                     .color(theme::text()),
                             );
                             ui.label(
-                                egui::RichText::new(format!(
-                                    "{} ready",
-                                    ready
-                                ))
-                                .size(11.0)
-                                .color(theme::muted()),
+                                egui::RichText::new(format!("{} results", rows.len()))
+                                    .size(11.0)
+                                    .color(theme::muted()),
                             );
                         });
                         ui.add_space(10.0);
@@ -350,14 +460,18 @@ impl ChatariumApp {
                                 .show(ui, |ui| {
                                     ui.vertical_centered(|ui| {
                                         ui.label(
-                                            egui::RichText::new("No sessions yet")
-                                                .size(18.0)
-                                                .strong()
-                                                .color(theme::text()),
+                                            egui::RichText::new(if query.trim().is_empty() {
+                                                "No local sessions yet"
+                                            } else {
+                                                "No sessions match this search"
+                                            })
+                                            .size(18.0)
+                                            .strong()
+                                            .color(theme::text()),
                                         );
                                         ui.label(
                                             egui::RichText::new(
-                                                "Create a local session to start a project or conversation.",
+                                                "Create a local session or adjust the search.",
                                             )
                                             .color(theme::muted()),
                                         );
@@ -366,6 +480,15 @@ impl ChatariumApp {
                         }
 
                         for row in &rows {
+                            let active_request_id = self
+                                .active_remote_turn
+                                .as_ref()
+                                .filter(|turn| turn.conversation_id == row.id)
+                                .map(|turn| turn.request_id.clone());
+                            let continuation_active = self
+                                .agent_mcp_flow
+                                .as_ref()
+                                .is_some_and(|flow| flow.conversation_id == row.id);
                             let frame_fill = if row.current {
                                 theme::accent_dim()
                             } else {
@@ -386,7 +509,7 @@ impl ChatariumApp {
                                 .inner_margin(egui::Margin::symmetric(16, 13))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         ui.vertical(|ui| {
                                             ui.horizontal(|ui| {
                                                 ui.colored_label(row.accent, "●");
@@ -426,10 +549,28 @@ impl ChatariumApp {
                                                     .color(theme::muted()),
                                                 );
                                                 ui.label(
-                                                    egui::RichText::new(format!("Updated {}", row.updated))
-                                                        .size(10.0)
-                                                        .color(theme::muted()),
+                                                    egui::RichText::new(format!(
+                                                        "{} authored words",
+                                                        row.authored_words
+                                                    ))
+                                                    .size(10.0)
+                                                    .color(theme::muted()),
                                                 );
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "Last message {}",
+                                                        row.last_message
+                                                    ))
+                                                    .size(10.0)
+                                                    .color(theme::muted()),
+                                                );
+                                                if let Some(elapsed) = &row.elapsed {
+                                                    ui.label(
+                                                        egui::RichText::new(elapsed)
+                                                            .size(10.0)
+                                                            .color(theme::muted()),
+                                                    );
+                                                }
                                             });
                                             ui.add_space(4.0);
                                             ui.add(
@@ -440,28 +581,18 @@ impl ChatariumApp {
                                                 )
                                                 .truncate(),
                                             );
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "Next: {}",
+                                                    row.next_action
+                                                ))
+                                                .size(10.0)
+                                                .color(theme::muted()),
+                                            );
                                         });
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
-                                                if row.current {
-                                                    ui.label(
-                                                        egui::RichText::new("OPEN")
-                                                            .size(10.0)
-                                                            .strong()
-                                                            .color(theme::accent_bright()),
-                                                    );
-                                                } else if ui
-                                                    .add_enabled(
-                                                        !self.local_conversation_busy(),
-                                                        egui::Button::new("Open"),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    self.activate_local_conversation(row.id);
-                                                    set_overview(ctx, false);
-                                                    ctx.request_repaint();
-                                                }
                                                 egui::Frame::default()
                                                     .fill(row.signal.surface())
                                                     .corner_radius(egui::CornerRadius::same(8))
@@ -474,6 +605,39 @@ impl ChatariumApp {
                                                                 .color(row.signal.color()),
                                                         );
                                                     });
+                                                if active_request_id.is_some() {
+                                                    if ui.button("Stop generation").clicked() {
+                                                        if let Err(error) =
+                                                            self.request_stop_active_remote_turn()
+                                                        {
+                                                            self.status = format!(
+                                                                "failed to cancel active response: {error}"
+                                                            );
+                                                        }
+                                                        ctx.request_repaint();
+                                                    }
+                                                } else if continuation_active {
+                                                    if ui.button("Stop continuation").clicked() {
+                                                        self.agent_mcp_flow = None;
+                                                        self.status = "MCP continuation stopped. Already-dispatched tools retain their audited one-shot outcome.".to_owned();
+                                                        ctx.request_repaint();
+                                                    }
+                                                } else if row.current {
+                                                    if ui.button("Return to chat").clicked() {
+                                                        set_overview(ctx, false);
+                                                        ctx.request_repaint();
+                                                    }
+                                                } else if ui
+                                                    .add_enabled(
+                                                        !self.local_conversation_busy(),
+                                                        egui::Button::new("Open"),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    self.activate_local_conversation(row.id);
+                                                    set_overview(ctx, false);
+                                                    ctx.request_repaint();
+                                                }
                                             },
                                         );
                                     });
@@ -483,7 +647,6 @@ impl ChatariumApp {
                     });
             });
     }
-}
 
 fn metric_card(
     ui: &mut egui::Ui,
@@ -559,6 +722,8 @@ mod tests {
         assert!(SessionSignal::NeedsReview.needs_attention());
         assert!(SessionSignal::Stopping.is_in_flight());
         assert!(!SessionSignal::Stopped.is_in_flight());
+        assert_eq!(SessionSignal::Stopped.next_action(), "Review partial output or send again");
+        assert_eq!(SessionSignal::RunningTool.next_action(), "Wait for tool result");
         assert!(!SessionSignal::Ready.is_in_flight());
     }
 }

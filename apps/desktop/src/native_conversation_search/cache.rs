@@ -298,7 +298,43 @@ pub fn background_cached_rows(
     show_archived: bool,
     query: &str,
 ) -> Result<Option<Arc<Vec<NativeSearchRow>>>, String> {
-    let id = egui::Id::new("chatarium-native-conversation-search-background");
+    background_cached_rows_with_id(
+        ctx,
+        egui::Id::new("chatarium-native-conversation-search-background"),
+        index,
+        entries,
+        show_archived,
+        query,
+    )
+}
+
+/// Independent background cache for the overview, so its query cannot starve
+/// the sidebar's own search worker when both surfaces are rendered in a frame.
+pub fn background_session_rows(
+    ctx: &egui::Context,
+    index: &Arc<NativeConversationSearchIndex>,
+    entries: &[LocalConversationEntry],
+    show_archived: bool,
+    query: &str,
+) -> Result<Option<Arc<Vec<NativeSearchRow>>>, String> {
+    background_cached_rows_with_id(
+        ctx,
+        egui::Id::new("chatarium-sessions-overview-background"),
+        index,
+        entries,
+        show_archived,
+        query,
+    )
+}
+
+fn background_cached_rows_with_id(
+    ctx: &egui::Context,
+    id: egui::Id,
+    index: &Arc<NativeConversationSearchIndex>,
+    entries: &[LocalConversationEntry],
+    show_archived: bool,
+    query: &str,
+) -> Result<Option<Arc<Vec<NativeSearchRow>>>, String> {
     let mut state = ctx
         .data_mut(|data| data.get_temp::<BackgroundRowsState>(id))
         .unwrap_or_default();
