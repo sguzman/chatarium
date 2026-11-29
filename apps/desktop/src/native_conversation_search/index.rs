@@ -84,6 +84,99 @@ pub struct NativeConversationSearchIndex {
     event_positions: BTreeMap<LocalConversationId, Arc<Vec<usize>>>,
     // Last owned native turn observation, including non-message events.
     last_turn_activity_ms: BTreeMap<LocalConversationId, u64>,
+    last_turn_status: BTreeMap<LocalConversationId, DurableTurnStatus>,
+}
+
+#[derive(Debug, Clone)]
+struct DurableTurnStatus {
+    scope: String,
+    request_id: Option<String>,
+    phase: crate::delivery_telemetry::Phase,
+}
+
+fn update_turn_status(
+    statuses: &mut BTreeMap<LocalConversationId, DurableTurnStatus>,
+    owners: &BTreeMap<String, LocalConversationId>,
+    event: &EventEnvelope,
+) {
+    use crate::delivery_telemetry::Phase;
+
+    let Some(scope) = event.scope.as_deref() else {
+        return;
+    };
+    let Some(owner) = owners.get(scope) else {
+        return;
+    };
+    if event.kind == EventKind::UserMessageCommitted {
+        if matches!(
+            decode_user_message_commit(event),
+            Ok(Some(DecodedUserMessageCommit::Typed(_)))
+        ) {
+            statuses.insert(
+                *owner,
+                DurableTurnStatus {
+                    scope: scope.to_owned(),
+                    request_id: None,
+                    phase: Phase::Durable,
+                },
+            );
+        }
+        return;
+    }
+    if !matches!(
+        event.kind,
+        EventKind::DispatchAttempted
+            | EventKind::AssistantCompletionObserved
+            | EventKind::RemoteFailureObserved
+            | EventKind::TransportInterrupted
+    ) {
+        return;
+    }
+    let Some(status) = statuses.get_mut(owner).filter(|status| status.scope == scope) else {
+        return;
+    };
+    let Ok(payload) = serde_json::from_str::<serde_json::Value>(&event.payload) else {
+        return;
+    };
+    if payload["schema"].as_str() != Some("chatarium-responses-turn-observation")
+        || payload["version"].as_u64() != Some(1)
+    {
+        return;
+    }
+    let details = &payload["details"];
+    let Some(turn_id) = details["local_turn_id"].as_str() else {
+        return;
+    };
+    let Ok(turn_id) = turn_id.parse::<chatarium_core::LocalTurnId>() else {
+        return;
+    };
+    if local_turn_scope(turn_id) != scope {
+        return;
+    }
+    let Some(request_id) = details["request_id"].as_str().filter(|id| !id.is_empty()) else {
+        return;
+    };
+    if event.kind == EventKind::DispatchAttempted {
+        status.request_id = Some(request_id.to_owned());
+        // A durable dispatch is not proof of a currently running request.
+        status.phase = Phase::Unconfirmed;
+        return;
+    }
+    if status.request_id.as_deref() != Some(request_id) {
+        return;
+    }
+    match event.kind {
+        EventKind::AssistantCompletionObserved => status.phase = Phase::Complete,
+        EventKind::RemoteFailureObserved => status.phase = Phase::Failed,
+        EventKind::TransportInterrupted if status.phase == Phase::Unconfirmed => {
+            if details["detail"].as_str()
+                == Some("user requested stop; local bridge confirmed cancellation; remote completion was not observed")
+            {
+                status.phase = Phase::Cancelled;
+            }
+        }
+        _ => {}
+    }
 }
 
 fn changes_turn_activity(kind: EventKind) -> bool {
@@ -176,8 +269,10 @@ impl NativeConversationSearchIndex {
         }
 
         let mut last_turn_activity_ms = BTreeMap::new();
+        let mut last_turn_status = BTreeMap::new();
         for event in events {
             update_turn_activity(&mut last_turn_activity_ms, &owners, event);
+            update_turn_status(&mut last_turn_status, &owners, event);
         }
         let mut messages = BTreeMap::new();
         let mut event_positions = BTreeMap::new();
@@ -215,6 +310,7 @@ impl NativeConversationSearchIndex {
             conflicted_scopes: Arc::new(conflicted_scopes),
             event_positions,
             last_turn_activity_ms,
+            last_turn_status,
         }
     }
 
@@ -270,8 +366,10 @@ impl NativeConversationSearchIndex {
         }
 
         let mut last_turn_activity_ms = self.last_turn_activity_ms.clone();
+        let mut last_turn_status = self.last_turn_status.clone();
         for event in &events[first_new_position..] {
             update_turn_activity(&mut last_turn_activity_ms, &owners, event);
+            update_turn_status(&mut last_turn_status, &owners, event);
         }
         let mut positions = self.event_positions.clone();
         let mut touched = BTreeSet::new();
@@ -368,6 +466,7 @@ impl NativeConversationSearchIndex {
             conflicted_scopes: Arc::clone(&self.conflicted_scopes),
             event_positions: positions,
             last_turn_activity_ms,
+            last_turn_status,
         })
     }
 
@@ -375,6 +474,13 @@ impl NativeConversationSearchIndex {
     /// order. This excludes unrelated drafts, controller and global events.
     pub fn last_turn_activity_ms(&self, conversation_id: LocalConversationId) -> Option<u64> {
         self.last_turn_activity_ms.get(&conversation_id).copied()
+    }
+
+    pub fn durable_turn_phase(
+        &self,
+        conversation_id: LocalConversationId,
+    ) -> Option<crate::delivery_telemetry::Phase> {
+        self.last_turn_status.get(&conversation_id).map(|status| status.phase)
     }
 
     pub fn message_projection(
